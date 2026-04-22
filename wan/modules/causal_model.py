@@ -658,6 +658,89 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         return block_mask
 
     @staticmethod
+    def _prepare_teacher_forcing_mask_i2v(
+        device: torch.device | str, num_frames: int = 21,
+        frame_seqlen: int = 1560, num_frame_per_block=4
+    ) -> BlockMask:
+        """
+        Teacher forcing attention mask for I2V with independent first frame.
+        The token sequence is divided into:
+            Clean half:  [1 frame] [N frames] [N frames] ...
+            Noisy half:  [1 frame] [N frames] [N frames] ...
+        where N = num_frame_per_block.
+
+        Clean tokens use blockwise causal attention (each block sees itself + all preceding blocks).
+        Noisy tokens attend to: (1) all preceding clean blocks, (2) their own noisy block.
+        """
+        total_length = num_frames * frame_seqlen * 2
+
+        # right padding to a multiple of 128
+        padded_length = math.ceil(total_length / 128) * 128 - total_length
+
+        clean_ends = num_frames * frame_seqlen
+        # for clean context frames
+        context_ends = torch.zeros(total_length + padded_length, device=device, dtype=torch.long)
+        # for noisy frames
+        noise_context_starts = torch.zeros(total_length + padded_length, device=device, dtype=torch.long)
+        noise_context_ends = torch.zeros(total_length + padded_length, device=device, dtype=torch.long)
+        noise_noise_starts = torch.zeros(total_length + padded_length, device=device, dtype=torch.long)
+        noise_noise_ends = torch.zeros(total_length + padded_length, device=device, dtype=torch.long)
+
+        # Build block boundaries for I2V: first block = 1 frame, rest = num_frame_per_block frames
+        # Clean half block boundaries
+        clean_block_starts = [0]
+        clean_block_ends = [frame_seqlen]  # first block: 1 frame
+        pos = frame_seqlen
+        while pos < clean_ends:
+            block_len = frame_seqlen * num_frame_per_block
+            clean_block_starts.append(pos)
+            clean_block_ends.append(min(pos + block_len, clean_ends))
+            pos += block_len
+
+        # Set clean context attention: each clean block sees itself + all preceding blocks
+        for start, end in zip(clean_block_starts, clean_block_ends):
+            context_ends[start:end] = end
+
+        # Noisy half block boundaries (same structure, offset by clean_ends)
+        noisy_block_starts = [clean_ends]
+        noisy_block_ends = [clean_ends + frame_seqlen]  # first block: 1 frame
+        pos = clean_ends + frame_seqlen
+        noisy_end = total_length
+        while pos < noisy_end:
+            block_len = frame_seqlen * num_frame_per_block
+            noisy_block_starts.append(pos)
+            noisy_block_ends.append(min(pos + block_len, noisy_end))
+            pos += block_len
+
+        # Set noisy attention: each noisy block sees its own noisy tokens + preceding clean blocks
+        for block_idx, (start, end) in enumerate(zip(noisy_block_starts, noisy_block_ends)):
+            noise_noise_starts[start:end] = start
+            noise_noise_ends[start:end] = end
+            # attend to clean blocks 0..block_idx-1 (all preceding, not including current)
+            noise_context_ends[start:end] = clean_block_starts[block_idx] if block_idx > 0 else 0
+
+        def attention_mask(b, h, q_idx, kv_idx):
+            # clean frames: blockwise causal
+            clean_mask = (q_idx < clean_ends) & (kv_idx < context_ends[q_idx])
+            # noisy frames: own noisy block + preceding clean blocks
+            C1 = (kv_idx < noise_noise_ends[q_idx]) & (kv_idx >= noise_noise_starts[q_idx])
+            C2 = (kv_idx < noise_context_ends[q_idx]) & (kv_idx >= noise_context_starts[q_idx])
+            noise_mask = (q_idx >= clean_ends) & (C1 | C2)
+
+            eye_mask = q_idx == kv_idx
+            return eye_mask | clean_mask | noise_mask
+
+        block_mask = create_block_mask(attention_mask, B=None, H=None, Q_LEN=total_length + padded_length,
+                                       KV_LEN=total_length + padded_length, _compile=False, device=device)
+
+        if not dist.is_initialized() or dist.get_rank() == 0:
+            print(
+                f" cache a teacher forcing I2V mask with block structure [1, {num_frame_per_block}, ...] for {num_frames} frames")
+            print(block_mask)
+
+        return block_mask
+
+    @staticmethod
     def _prepare_blockwise_causal_attn_mask_i2v(
         device: torch.device | str, num_frames: int = 21,
         frame_seqlen: int = 1560, num_frame_per_block=4, local_attn_size=-1
@@ -912,7 +995,11 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         if self.block_mask is None:
             if clean_x is not None: # TF
                 if self.independent_first_frame:
-                    raise NotImplementedError()
+                    self.block_mask = self._prepare_teacher_forcing_mask_i2v(
+                        device, num_frames=x.shape[2],
+                        frame_seqlen=x.shape[-2] * x.shape[-1] // (self.patch_size[1] * self.patch_size[2]),
+                        num_frame_per_block=self.num_frame_per_block
+                    )
                 else:
                     self.block_mask = self._prepare_teacher_forcing_mask(
                         device, num_frames=x.shape[2],

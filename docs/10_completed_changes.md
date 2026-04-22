@@ -438,3 +438,102 @@ torchrun --nproc_per_node=8 train.py \
    - `wan_models/Wan2.1-Fun-1.3B-InP/` (1.3B I2V 模型)
    - `wan_models/Wan2.1-I2V-14B-720P/` (14B I2V 教师，Stage 3 需要)
    - `wan_models/Wan2.1-T2V-1.3B/` (T5 tokenizer)
+
+---
+
+## 13. Stage 1/2 支持 `1+4*5` I2V 帧配置 (2026-04-21 更新)
+
+### 需求
+使 Stage 1 和 Stage 2 支持 `independent_first_frame=True` + `initial_latent` 的 `[1, 4, 4, 4, 4, 4]` 帧配置（TF 和 DF 两种模式均支持）。
+
+### 修改策略
+所有改动通过条件分支 `if initial_latent is not None and self.independent_first_frame:` 守卫，T2V 路径和 `independent_first_frame=False` 路径**零改动、零回归风险**。
+
+### 修改文件列表
+
+| 文件 | 修改内容 |
+|------|----------|
+| `wan/modules/causal_model.py` | 新增 `_prepare_teacher_forcing_mask_i2v` + `_forward_train` 分支替换 |
+| `model/diffusion.py` | `generator_loss` 正确使用 `initial_latent`（首帧 clean + loss mask） |
+| `get_causal_ode_data_framewise_i2v.py` | 首帧保持 clean + 改用 DF 路径生成 ODE 数据 |
+| `pipeline/causal_diffusion_inference.py` | `inference_for_cd` 添加 `independent_first_frame` 分支 |
+
+### 修改详情
+
+#### 13.1 `wan/modules/causal_model.py`
+
+**问题**: `_forward_train` 中 TF + `independent_first_frame=True` 直接 `raise NotImplementedError()`。
+
+**修改**:
+1. **新增** `_prepare_teacher_forcing_mask_i2v` 静态方法
+   - 构造 TF 模式下 `[1, 4, 4, 4, 4, 4]` 帧结构的 attention mask
+   - 序列结构: `[Clean半: 1帧 + 5×4帧] [Noisy半: 1帧 + 5×4帧]`
+   - Clean 半: blockwise causal（每块看到自身 + 所有 preceding 块）
+   - Noisy 半: 每个 noisy 块看到自身 noisy tokens + 所有 preceding clean 块（不含对应 clean 块）
+   - 与原 `_prepare_teacher_forcing_mask` 的 noisy→clean 可见性规则一致
+2. **修改** `_forward_train` line 914-915: `raise NotImplementedError()` → 调用新方法
+
+**回归影响**: 无。`independent_first_frame` 默认 `False`，T2V 路径不进入此分支。
+
+#### 13.2 `model/diffusion.py`
+
+**问题**: `generator_loss` 接受 `initial_latent` 参数但从未使用，首帧被当作普通帧加噪。
+
+**修改** (均被 `if initial_latent is not None and self.independent_first_frame:` 守卫):
+1. 首帧 `timestep[:, 0] = 0`（使 `add_noise` 返回近乎 clean 的 latent）
+2. 显式替换 `noisy_latents[:, 0:1] = initial_latent`（确保首帧完全 clean）
+3. noise augmentation: `timestep_clean_aug[:, 0] = 0` + 首帧替换为 `initial_latent`
+4. loss mask: 首帧权重为 0，`loss = (loss * mask).sum() / mask.sum()`
+
+**回归影响**: 无。`initial_latent=None`（T2V）或 `independent_first_frame=False` 时路径完全不变。
+
+#### 13.3 `get_causal_ode_data_framewise_i2v.py`
+
+**问题**:
+- 所有 21 帧使用相同 timestep，首帧也被加噪
+- `clean_x=clean_latent` 触发 TF 路径 → `NotImplementedError`
+
+**修改**:
+1. 初始 `latents[:, 0:1] = first_frame_latent`（首帧 clean）
+2. 每步 `timestep[:, 0] = 0`
+3. 去掉 `clean_x=clean_latent`，改用 DF 路径（使用已有的 `_prepare_blockwise_causal_attn_mask_i2v`）
+4. 每步 `scheduler.step` 后恢复首帧: `latents[:, 0:1] = first_frame_latent`
+
+**回归影响**: 无。此脚本是 I2V 专用（文件名 `_i2v`），T2V ODE 数据生成用 `get_causal_ode_data_framewise.py`。
+
+**注意**: 改为 DF 路径后生成的 ODE trajectory 与 TF 路径略有不同（DF 的 blockwise causal mask vs TF 的 clean+noisy 双半序列）。若需 TF 路径生成数据，可恢复 `clean_x=clean_latent`（修改 13.1 已解除 `NotImplementedError`）。
+
+#### 13.4 `pipeline/causal_diffusion_inference.py`
+
+**问题**: `inference_for_cd` 中 `assert num_input_frames % self.num_frame_per_block == 0` 在 `independent_first_frame=True` + 单帧条件时失败（`1 % 4 != 0`）。
+
+**修改**: 添加 `self.independent_first_frame` 分支:
+- `True`: 首帧(1帧)单独 cache，剩余帧按 `num_frame_per_block` 分块（与已有 `inference` 方法逻辑一致）
+- `False`: 保持原有 assert 和逻辑
+
+**回归影响**: 无。`independent_first_frame=False` 走原有 `else` 分支。
+
+### 各配置路径支持状态（修改后）
+
+| 配置 | Stage 1 TF | Stage 1 DF | Stage 2 ODE | Stage 2 ODE Data |
+|------|-----------|-----------|-------------|------------------|
+| T2V `[4,4,4,4,4]` | ✅ 不变 | ✅ 不变 | ✅ 不变 | ✅ 不变（另一脚本） |
+| I2V `[1,4,4,4,4,4]` | ✅ **新增** | ✅ 已有 | ✅ **修复** | ✅ **修复** |
+
+### 技术细节
+
+**TF I2V Attention Mask 结构**:
+```
+Clean half:  [frame₀ (1×seqlen)] [block₁ (4×seqlen)] [block₂ (4×seqlen)] ... [block₅ (4×seqlen)]
+Noisy half:  [frame₀ (1×seqlen)] [block₁ (4×seqlen)] [block₂ (4×seqlen)] ... [block₅ (4×seqlen)]
+
+Clean block k 可见: clean blocks 0..k
+Noisy block k 可见: noisy block k + clean blocks 0..k-1
+```
+
+**I2V 首帧 Loss 处理**:
+```
+timestep[:, 0] = 0          → add_noise 近乎不加噪 (sigma ≈ 0.015)
+noisy_latents[:, 0] = initial_latent  → 显式替换为完全 clean
+loss_mask[:, 0] = 0.0       → 不对首帧计算 loss
+```

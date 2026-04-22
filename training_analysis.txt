@@ -1,0 +1,320 @@
+================================================================================
+TRAINING LOG ANALYSIS - S2V Stage 4 (DMD Training)
+Log: train_2026-04-21_10-56-20.log
+Date Range: 2026-04-21 14:20 to 2026-04-22 01:28
+================================================================================
+
+SUMMARY STATISTICS:
+- Total GEN_UPDATE entries: 106
+- Total CRITIC_UPDATE entries: 106
+- Total DMD-DIAG summary entries: 42
+- Training steps covered: 0 to 1050
+- Total training duration: ~11 hours
+
+================================================================================
+GEN_UPDATE LINES (Generator Loss & DMD Gradient Norm)
+================================================================================
+[2026-04-21 14:20:33] [distillation pid=1388287 rank=0] step=0 | GEN_UPDATE | loss=0.103892 grad_norm=1.6189 dmd_grad_norm=0.353646
+[2026-04-21 14:27:01] [distillation pid=1388287 rank=0] step=10 | GEN_UPDATE | loss=0.288171 grad_norm=1.7322 dmd_grad_norm=0.546258
+[2026-04-21 14:33:17] [distillation pid=1388287 rank=0] step=20 | GEN_UPDATE | loss=0.260337 grad_norm=3.7194 dmd_grad_norm=0.551121
+[2026-04-21 14:39:26] [distillation pid=1388287 rank=0] step=30 | GEN_UPDATE | loss=0.085603 grad_norm=1.8452 dmd_grad_norm=0.324306
+[2026-04-21 14:45:44] [distillation pid=1388287 rank=0] step=40 | GEN_UPDATE | loss=0.134186 grad_norm=2.1638 dmd_grad_norm=0.366087
+[2026-04-21 14:52:10] [distillation pid=1388287 rank=0] step=50 | GEN_UPDATE | loss=0.269471 grad_norm=6.1075 dmd_grad_norm=0.537804
+[2026-04-21 14:58:38] [distillation pid=1388287 rank=0] step=60 | GEN_UPDATE | loss=0.121958 grad_norm=3.4094 dmd_grad_norm=0.352255
+[2026-04-21 15:04:56] [distillation pid=1388287 rank=0] step=70 | GEN_UPDATE | loss=0.428439 grad_norm=2.4180 dmd_grad_norm=0.576344
+[2026-04-21 15:11:04] [distillation pid=1388287 rank=0] step=80 | GEN_UPDATE | loss=0.090755 grad_norm=1.3009 dmd_grad_norm=0.324504
+[2026-04-21 15:17:17] [distillation pid=1388287 rank=0] step=90 | GEN_UPDATE | loss=0.972539 grad_norm=2.7271 dmd_grad_norm=0.702222
+[2026-04-21 15:23:55] [distillation pid=1388287 rank=0] step=100 | GEN_UPDATE | loss=0.622209 grad_norm=1.2143 dmd_grad_norm=0.705250
+[2026-04-21 15:30:16] [distillation pid=1388287 rank=0] step=110 | GEN_UPDATE | loss=0.321199 grad_norm=0.6875 dmd_grad_norm=0.453767
+[2026-04-21 15:36:34] [distillation pid=1388287 rank=0] step=120 | GEN_UPDATE | loss=0.591564 grad_norm=0.8470 dmd_grad_norm=0.643300
+[2026-04-21 15:43:20] [distillation pid=1388287 rank=0] step=130 | GEN_UPDATE | loss=0.270378 grad_norm=0.7345 dmd_grad_norm=0.487456
+[2026-04-21 15:49:49] [distillation pid=1388287 rank=0] step=140 | GEN_UPDATE | loss=0.192974 grad_norm=3.4814 dmd_grad_norm=0.380729
+[2026-04-21 15:56:07] [distillation pid=1388287 rank=0] step=150 | GEN_UPDATE | loss=0.093564 grad_norm=2.3705 dmd_grad_norm=0.320618
+[2026-04-21 16:02:35] [distillation pid=1388287 rank=0] step=160 | GEN_UPDATE | loss=0.334394 grad_norm=0.6576 dmd_grad_norm=0.449158
+[2026-04-21 16:08:38] [distillation pid=1388287 rank=0] step=170 | GEN_UPDATE | loss=0.125420 grad_norm=0.6812 dmd_grad_norm=0.365902
+[2026-04-21 16:15:09] [distillation pid=1388287 rank=0] step=180 | GEN_UPDATE | loss=0.235386 grad_norm=0.5527 dmd_grad_norm=0.436575
+[2026-04-21 16:21:26] [distillation pid=1388287 rank=0] step=190 | GEN_UPDATE | loss=0.155902 grad_norm=1.1031 dmd_grad_norm=0.390095
+[2026-04-21 16:28:20] [distillation pid=1388287 rank=0] step=200 | GEN_UPDATE | loss=0.289611 grad_norm=1.1748 dmd_grad_norm=0.474434
+[2026-04-21 16:34:32] [distillation pid=1388287 rank=0] step=210 | GEN_UPDATE | loss=0.503246 grad_norm=0.9076 dmd_grad_norm=0.652393
+[2026-04-21 16:40:59] [distillation pid=1388287 rank=0] step=220 | GEN_UPDATE | loss=0.321602 grad_norm=0.4969 dmd_grad_norm=0.472683
+[2026-04-21 16:47:09] [distillation pid=1388287 rank=0] step=230 | GEN_UPDATE | loss=0.441328 grad_norm=5.7908 dmd_grad_norm=0.637829
+[2026-04-21 16:53:43] [distillation pid=1388287 rank=0] step=240 | GEN_UPDATE | loss=0.151833 grad_norm=1.2379 dmd_grad_norm=0.405603
+[2026-04-21 16:59:49] [distillation pid=1388287 rank=0] step=250 | GEN_UPDATE | loss=0.264991 grad_norm=1.1764 dmd_grad_norm=0.463140
+[2026-04-21 17:06:10] [distillation pid=1388287 rank=0] step=260 | GEN_UPDATE | loss=0.683483 grad_norm=0.9062 dmd_grad_norm=0.695934
+[2026-04-21 17:12:24] [distillation pid=1388287 rank=0] step=270 | GEN_UPDATE | loss=0.321683 grad_norm=1.1622 dmd_grad_norm=0.491882
+[2026-04-21 17:18:34] [distillation pid=1388287 rank=0] step=280 | GEN_UPDATE | loss=0.166962 grad_norm=1.3135 dmd_grad_norm=0.389319
+[2026-04-21 17:25:02] [distillation pid=1388287 rank=0] step=290 | GEN_UPDATE | loss=0.290848 grad_norm=0.9973 dmd_grad_norm=0.521035
+[2026-04-21 17:31:34] [distillation pid=1388287 rank=0] step=300 | GEN_UPDATE | loss=0.160613 grad_norm=0.4979 dmd_grad_norm=0.415123
+[2026-04-21 17:37:45] [distillation pid=1388287 rank=0] step=310 | GEN_UPDATE | loss=0.233832 grad_norm=0.6487 dmd_grad_norm=0.467980
+[2026-04-21 17:43:52] [distillation pid=1388287 rank=0] step=320 | GEN_UPDATE | loss=0.277281 grad_norm=1.2670 dmd_grad_norm=0.507433
+[2026-04-21 17:50:33] [distillation pid=1388287 rank=0] step=330 | GEN_UPDATE | loss=0.337159 grad_norm=0.4994 dmd_grad_norm=0.570107
+[2026-04-21 17:56:49] [distillation pid=1388287 rank=0] step=340 | GEN_UPDATE | loss=0.193132 grad_norm=0.5284 dmd_grad_norm=0.432093
+[2026-04-21 18:03:31] [distillation pid=1388287 rank=0] step=350 | GEN_UPDATE | loss=0.259897 grad_norm=0.8435 dmd_grad_norm=0.500167
+[2026-04-21 18:09:56] [distillation pid=1388287 rank=0] step=360 | GEN_UPDATE | loss=0.257676 grad_norm=0.5455 dmd_grad_norm=0.481334
+[2026-04-21 18:16:11] [distillation pid=1388287 rank=0] step=370 | GEN_UPDATE | loss=0.407923 grad_norm=4.3778 dmd_grad_norm=0.610633
+[2026-04-21 18:22:46] [distillation pid=1388287 rank=0] step=380 | GEN_UPDATE | loss=0.492076 grad_norm=0.4094 dmd_grad_norm=0.530860
+[2026-04-21 18:29:01] [distillation pid=1388287 rank=0] step=390 | GEN_UPDATE | loss=0.307282 grad_norm=0.2696 dmd_grad_norm=0.519701
+[2026-04-21 18:35:25] [distillation pid=1388287 rank=0] step=400 | GEN_UPDATE | loss=0.159366 grad_norm=4.4733 dmd_grad_norm=0.439397
+[2026-04-21 18:41:27] [distillation pid=1388287 rank=0] step=410 | GEN_UPDATE | loss=0.456491 grad_norm=0.4106 dmd_grad_norm=0.607420
+[2026-04-21 18:47:38] [distillation pid=1388287 rank=0] step=420 | GEN_UPDATE | loss=0.201662 grad_norm=0.6771 dmd_grad_norm=0.412269
+[2026-04-21 18:53:55] [distillation pid=1388287 rank=0] step=430 | GEN_UPDATE | loss=0.177978 grad_norm=0.5985 dmd_grad_norm=0.403400
+[2026-04-21 19:00:06] [distillation pid=1388287 rank=0] step=440 | GEN_UPDATE | loss=0.134083 grad_norm=0.8726 dmd_grad_norm=0.374486
+[2026-04-21 19:06:31] [distillation pid=1388287 rank=0] step=450 | GEN_UPDATE | loss=0.294439 grad_norm=0.3997 dmd_grad_norm=0.482388
+[2026-04-21 19:12:40] [distillation pid=1388287 rank=0] step=460 | GEN_UPDATE | loss=0.260105 grad_norm=1.2210 dmd_grad_norm=0.487476
+[2026-04-21 19:18:57] [distillation pid=1388287 rank=0] step=470 | GEN_UPDATE | loss=0.211986 grad_norm=0.7390 dmd_grad_norm=0.445134
+[2026-04-21 19:25:25] [distillation pid=1388287 rank=0] step=480 | GEN_UPDATE | loss=0.333339 grad_norm=0.5233 dmd_grad_norm=0.552857
+[2026-04-21 19:31:43] [distillation pid=1388287 rank=0] step=490 | GEN_UPDATE | loss=0.239228 grad_norm=0.6881 dmd_grad_norm=0.464233
+[2026-04-21 19:38:21] [distillation pid=1388287 rank=0] step=500 | GEN_UPDATE | loss=0.328124 grad_norm=0.2655 dmd_grad_norm=0.496418
+[2026-04-21 19:44:24] [distillation pid=1388287 rank=0] step=510 | GEN_UPDATE | loss=0.161778 grad_norm=1.5309 dmd_grad_norm=0.388796
+[2026-04-21 19:50:44] [distillation pid=1388287 rank=0] step=520 | GEN_UPDATE | loss=0.235844 grad_norm=0.2778 dmd_grad_norm=0.481064
+[2026-04-21 19:57:07] [distillation pid=1388287 rank=0] step=530 | GEN_UPDATE | loss=0.132881 grad_norm=0.8013 dmd_grad_norm=0.364586
+[2026-04-21 20:03:40] [distillation pid=1388287 rank=0] step=540 | GEN_UPDATE | loss=0.285058 grad_norm=0.8218 dmd_grad_norm=0.456312
+[2026-04-21 20:10:02] [distillation pid=1388287 rank=0] step=550 | GEN_UPDATE | loss=0.189128 grad_norm=0.2659 dmd_grad_norm=0.450517
+[2026-04-21 20:16:14] [distillation pid=1388287 rank=0] step=560 | GEN_UPDATE | loss=0.323293 grad_norm=1.1013 dmd_grad_norm=0.570820
+[2026-04-21 20:22:25] [distillation pid=1388287 rank=0] step=570 | GEN_UPDATE | loss=0.205408 grad_norm=0.4229 dmd_grad_norm=0.431109
+[2026-04-21 20:28:44] [distillation pid=1388287 rank=0] step=580 | GEN_UPDATE | loss=0.225579 grad_norm=0.7718 dmd_grad_norm=0.417949
+[2026-04-21 20:35:12] [distillation pid=1388287 rank=0] step=590 | GEN_UPDATE | loss=0.199485 grad_norm=0.5152 dmd_grad_norm=0.413151
+[2026-04-21 20:41:37] [distillation pid=1388287 rank=0] step=600 | GEN_UPDATE | loss=0.283856 grad_norm=0.8325 dmd_grad_norm=0.516987
+[2026-04-21 20:47:37] [distillation pid=1388287 rank=0] step=610 | GEN_UPDATE | loss=0.485417 grad_norm=0.4276 dmd_grad_norm=0.715586
+[2026-04-21 20:54:06] [distillation pid=1388287 rank=0] step=620 | GEN_UPDATE | loss=0.150557 grad_norm=0.8705 dmd_grad_norm=0.390683
+[2026-04-21 21:00:31] [distillation pid=1388287 rank=0] step=630 | GEN_UPDATE | loss=0.428931 grad_norm=0.7112 dmd_grad_norm=0.637974
+[2026-04-21 21:06:55] [distillation pid=1388287 rank=0] step=640 | GEN_UPDATE | loss=0.134829 grad_norm=0.6524 dmd_grad_norm=0.370954
+[2026-04-21 21:13:23] [distillation pid=1388287 rank=0] step=650 | GEN_UPDATE | loss=0.572845 grad_norm=0.3999 dmd_grad_norm=0.707672
+[2026-04-21 21:19:56] [distillation pid=1388287 rank=0] step=660 | GEN_UPDATE | loss=0.436537 grad_norm=0.5284 dmd_grad_norm=0.549287
+[2026-04-21 21:26:29] [distillation pid=1388287 rank=0] step=670 | GEN_UPDATE | loss=0.157994 grad_norm=0.4641 dmd_grad_norm=0.443912
+[2026-04-21 21:32:43] [distillation pid=1388287 rank=0] step=680 | GEN_UPDATE | loss=0.271879 grad_norm=1.6458 dmd_grad_norm=0.455173
+[2026-04-21 21:38:56] [distillation pid=1388287 rank=0] step=690 | GEN_UPDATE | loss=0.411894 grad_norm=0.8962 dmd_grad_norm=0.589702
+[2026-04-21 21:45:24] [distillation pid=1388287 rank=0] step=700 | GEN_UPDATE | loss=0.459783 grad_norm=1.6463 dmd_grad_norm=0.644548
+[2026-04-21 21:51:45] [distillation pid=1388287 rank=0] step=710 | GEN_UPDATE | loss=0.718343 grad_norm=1.8793 dmd_grad_norm=0.602306
+[2026-04-21 21:57:52] [distillation pid=1388287 rank=0] step=720 | GEN_UPDATE | loss=0.391012 grad_norm=0.4049 dmd_grad_norm=0.519213
+[2026-04-21 22:04:02] [distillation pid=1388287 rank=0] step=730 | GEN_UPDATE | loss=0.140827 grad_norm=1.6735 dmd_grad_norm=0.366814
+[2026-04-21 22:10:38] [distillation pid=1388287 rank=0] step=740 | GEN_UPDATE | loss=0.204652 grad_norm=0.5118 dmd_grad_norm=0.428458
+[2026-04-21 22:17:06] [distillation pid=1388287 rank=0] step=750 | GEN_UPDATE | loss=0.226909 grad_norm=0.6081 dmd_grad_norm=0.431086
+[2026-04-21 22:23:29] [distillation pid=1388287 rank=0] step=760 | GEN_UPDATE | loss=0.165452 grad_norm=2.7759 dmd_grad_norm=0.455289
+[2026-04-21 22:29:52] [distillation pid=1388287 rank=0] step=770 | GEN_UPDATE | loss=0.153653 grad_norm=0.2247 dmd_grad_norm=0.418831
+[2026-04-21 22:36:21] [distillation pid=1388287 rank=0] step=780 | GEN_UPDATE | loss=0.199978 grad_norm=0.5163 dmd_grad_norm=0.502780
+[2026-04-21 22:42:59] [distillation pid=1388287 rank=0] step=790 | GEN_UPDATE | loss=0.362343 grad_norm=0.5612 dmd_grad_norm=0.548151
+[2026-04-21 22:49:32] [distillation pid=1388287 rank=0] step=800 | GEN_UPDATE | loss=0.456877 grad_norm=1.0523 dmd_grad_norm=0.590129
+[2026-04-21 22:56:10] [distillation pid=1388287 rank=0] step=810 | GEN_UPDATE | loss=0.167065 grad_norm=0.4493 dmd_grad_norm=0.458150
+[2026-04-21 23:02:41] [distillation pid=1388287 rank=0] step=820 | GEN_UPDATE | loss=0.222749 grad_norm=0.5477 dmd_grad_norm=0.442567
+[2026-04-21 23:09:01] [distillation pid=1388287 rank=0] step=830 | GEN_UPDATE | loss=0.424218 grad_norm=0.7576 dmd_grad_norm=0.594129
+[2026-04-21 23:15:34] [distillation pid=1388287 rank=0] step=840 | GEN_UPDATE | loss=0.417256 grad_norm=0.3552 dmd_grad_norm=0.607650
+[2026-04-21 23:21:55] [distillation pid=1388287 rank=0] step=850 | GEN_UPDATE | loss=0.217709 grad_norm=3.2174 dmd_grad_norm=0.432851
+[2026-04-21 23:28:19] [distillation pid=1388287 rank=0] step=860 | GEN_UPDATE | loss=0.355353 grad_norm=0.2822 dmd_grad_norm=0.522659
+[2026-04-21 23:34:42] [distillation pid=1388287 rank=0] step=870 | GEN_UPDATE | loss=0.398738 grad_norm=0.2759 dmd_grad_norm=0.632230
+[2026-04-21 23:40:50] [distillation pid=1388287 rank=0] step=880 | GEN_UPDATE | loss=0.194216 grad_norm=0.5775 dmd_grad_norm=0.470291
+[2026-04-21 23:47:02] [distillation pid=1388287 rank=0] step=890 | GEN_UPDATE | loss=0.126256 grad_norm=1.1045 dmd_grad_norm=0.386891
+[2026-04-21 23:53:30] [distillation pid=1388287 rank=0] step=900 | GEN_UPDATE | loss=0.128608 grad_norm=0.8631 dmd_grad_norm=0.368106
+[2026-04-21 23:59:43] [distillation pid=1388287 rank=0] step=910 | GEN_UPDATE | loss=0.226007 grad_norm=1.7778 dmd_grad_norm=0.490065
+[2026-04-22 00:05:57] [distillation pid=1388287 rank=0] step=920 | GEN_UPDATE | loss=0.585585 grad_norm=0.6355 dmd_grad_norm=0.665493
+[2026-04-22 00:12:19] [distillation pid=1388287 rank=0] step=930 | GEN_UPDATE | loss=0.284675 grad_norm=0.4682 dmd_grad_norm=0.503286
+[2026-04-22 00:18:27] [distillation pid=1388287 rank=0] step=940 | GEN_UPDATE | loss=0.305147 grad_norm=0.5541 dmd_grad_norm=0.510960
+[2026-04-22 00:24:58] [distillation pid=1388287 rank=0] step=950 | GEN_UPDATE | loss=0.273239 grad_norm=0.2545 dmd_grad_norm=0.475344
+[2026-04-22 00:31:20] [distillation pid=1388287 rank=0] step=960 | GEN_UPDATE | loss=0.225184 grad_norm=2.7018 dmd_grad_norm=0.445214
+[2026-04-22 00:37:52] [distillation pid=1388287 rank=0] step=970 | GEN_UPDATE | loss=0.304993 grad_norm=0.4031 dmd_grad_norm=0.592777
+[2026-04-22 00:44:06] [distillation pid=1388287 rank=0] step=980 | GEN_UPDATE | loss=0.213145 grad_norm=4.5252 dmd_grad_norm=0.514853
+[2026-04-22 00:50:24] [distillation pid=1388287 rank=0] step=990 | GEN_UPDATE | loss=0.328783 grad_norm=1.0195 dmd_grad_norm=0.558348
+[2026-04-22 00:56:56] [distillation pid=1388287 rank=0] step=1000 | GEN_UPDATE | loss=0.332146 grad_norm=0.4807 dmd_grad_norm=0.513915
+[2026-04-22 01:03:30] [distillation pid=1388287 rank=0] step=1010 | GEN_UPDATE | loss=0.338401 grad_norm=0.7135 dmd_grad_norm=0.520378
+[2026-04-22 01:09:51] [distillation pid=1388287 rank=0] step=1020 | GEN_UPDATE | loss=0.219694 grad_norm=1.2484 dmd_grad_norm=0.454298
+[2026-04-22 01:15:57] [distillation pid=1388287 rank=0] step=1030 | GEN_UPDATE | loss=0.243852 grad_norm=2.2476 dmd_grad_norm=0.502530
+[2026-04-22 01:22:08] [distillation pid=1388287 rank=0] step=1040 | GEN_UPDATE | loss=0.300830 grad_norm=0.4902 dmd_grad_norm=0.538707
+[2026-04-22 01:28:26] [distillation pid=1388287 rank=0] step=1050 | GEN_UPDATE | loss=0.375353 grad_norm=2.6677 dmd_grad_norm=0.566657
+
+================================================================================
+CRITIC_UPDATE LINES (Critic Loss & Gradient Norm)
+================================================================================
+[2026-04-21 14:20:58] [distillation pid=1388287 rank=0] step=0 | CRITIC_UPDATE | loss=0.190430 grad_norm=2.9553
+[2026-04-21 14:27:23] [distillation pid=1388287 rank=0] step=10 | CRITIC_UPDATE | loss=0.244141 grad_norm=3.1154
+[2026-04-21 14:33:47] [distillation pid=1388287 rank=0] step=20 | CRITIC_UPDATE | loss=0.451172 grad_norm=9.9010
+[2026-04-21 14:39:48] [distillation pid=1388287 rank=0] step=30 | CRITIC_UPDATE | loss=0.308594 grad_norm=6.1390
+[2026-04-21 14:46:11] [distillation pid=1388287 rank=0] step=40 | CRITIC_UPDATE | loss=0.443359 grad_norm=10.2838
+[2026-04-21 14:52:37] [distillation pid=1388287 rank=0] step=50 | CRITIC_UPDATE | loss=0.300781 grad_norm=11.9748
+[2026-04-21 14:59:05] [distillation pid=1388287 rank=0] step=60 | CRITIC_UPDATE | loss=0.221680 grad_norm=2.0271
+[2026-04-21 15:05:18] [distillation pid=1388287 rank=0] step=70 | CRITIC_UPDATE | loss=0.330078 grad_norm=1.6409
+[2026-04-21 15:11:29] [distillation pid=1388287 rank=0] step=80 | CRITIC_UPDATE | loss=0.180664 grad_norm=2.1317
+[2026-04-21 15:17:39] [distillation pid=1388287 rank=0] step=90 | CRITIC_UPDATE | loss=0.139648 grad_norm=3.1308
+[2026-04-21 15:24:20] [distillation pid=1388287 rank=0] step=100 | CRITIC_UPDATE | loss=0.064453 grad_norm=1.4560
+[2026-04-21 15:30:43] [distillation pid=1388287 rank=0] step=110 | CRITIC_UPDATE | loss=0.191406 grad_norm=2.5144
+[2026-04-21 15:37:04] [distillation pid=1388287 rank=0] step=120 | CRITIC_UPDATE | loss=0.149414 grad_norm=0.9810
+[2026-04-21 15:43:49] [distillation pid=1388287 rank=0] step=130 | CRITIC_UPDATE | loss=0.109863 grad_norm=1.0477
+[2026-04-21 15:50:15] [distillation pid=1388287 rank=0] step=140 | CRITIC_UPDATE | loss=0.189453 grad_norm=1.4646
+[2026-04-21 15:56:37] [distillation pid=1388287 rank=0] step=150 | CRITIC_UPDATE | loss=0.142578 grad_norm=2.1784
+[2026-04-21 16:03:02] [distillation pid=1388287 rank=0] step=160 | CRITIC_UPDATE | loss=1.046875 grad_norm=1.6499
+[2026-04-21 16:09:00] [distillation pid=1388287 rank=0] step=170 | CRITIC_UPDATE | loss=0.237305 grad_norm=1.4116
+[2026-04-21 16:15:39] [distillation pid=1388287 rank=0] step=180 | CRITIC_UPDATE | loss=0.175781 grad_norm=2.1622
+[2026-04-21 16:21:56] [distillation pid=1388287 rank=0] step=190 | CRITIC_UPDATE | loss=0.123047 grad_norm=0.9060
+[2026-04-21 16:28:43] [distillation pid=1388287 rank=0] step=200 | CRITIC_UPDATE | loss=0.138672 grad_norm=1.0957
+[2026-04-21 16:34:56] [distillation pid=1388287 rank=0] step=210 | CRITIC_UPDATE | loss=0.220703 grad_norm=0.5749
+[2026-04-21 16:41:24] [distillation pid=1388287 rank=0] step=220 | CRITIC_UPDATE | loss=0.166992 grad_norm=1.1026
+[2026-04-21 16:47:31] [distillation pid=1388287 rank=0] step=230 | CRITIC_UPDATE | loss=0.116699 grad_norm=1.1382
+[2026-04-21 16:54:08] [distillation pid=1388287 rank=0] step=240 | CRITIC_UPDATE | loss=1.187500 grad_norm=0.9535
+[2026-04-21 17:00:11] [distillation pid=1388287 rank=0] step=250 | CRITIC_UPDATE | loss=0.361328 grad_norm=0.6995
+[2026-04-21 17:06:31] [distillation pid=1388287 rank=0] step=260 | CRITIC_UPDATE | loss=0.199219 grad_norm=0.5905
+[2026-04-21 17:12:51] [distillation pid=1388287 rank=0] step=270 | CRITIC_UPDATE | loss=0.145508 grad_norm=0.9345
+[2026-04-21 17:18:59] [distillation pid=1388287 rank=0] step=280 | CRITIC_UPDATE | loss=0.271484 grad_norm=0.5574
+[2026-04-21 17:25:32] [distillation pid=1388287 rank=0] step=290 | CRITIC_UPDATE | loss=0.148438 grad_norm=0.4293
+[2026-04-21 17:32:02] [distillation pid=1388287 rank=0] step=300 | CRITIC_UPDATE | loss=0.102539 grad_norm=1.1578
+[2026-04-21 17:38:10] [distillation pid=1388287 rank=0] step=310 | CRITIC_UPDATE | loss=0.125977 grad_norm=1.6707
+[2026-04-21 17:44:22] [distillation pid=1388287 rank=0] step=320 | CRITIC_UPDATE | loss=1.054688 grad_norm=0.6615
+[2026-04-21 17:50:58] [distillation pid=1388287 rank=0] step=330 | CRITIC_UPDATE | loss=0.085938 grad_norm=0.4943
+[2026-04-21 17:57:20] [distillation pid=1388287 rank=0] step=340 | CRITIC_UPDATE | loss=0.145508 grad_norm=0.7075
+[2026-04-21 18:04:00] [distillation pid=1388287 rank=0] step=350 | CRITIC_UPDATE | loss=0.160156 grad_norm=0.7600
+[2026-04-21 18:10:21] [distillation pid=1388287 rank=0] step=360 | CRITIC_UPDATE | loss=0.139648 grad_norm=1.3175
+[2026-04-21 18:16:35] [distillation pid=1388287 rank=0] step=370 | CRITIC_UPDATE | loss=0.116699 grad_norm=0.8855
+[2026-04-21 18:23:13] [distillation pid=1388287 rank=0] step=380 | CRITIC_UPDATE | loss=0.135742 grad_norm=1.1292
+[2026-04-21 18:29:26] [distillation pid=1388287 rank=0] step=390 | CRITIC_UPDATE | loss=0.189453 grad_norm=0.8055
+[2026-04-21 18:35:47] [distillation pid=1388287 rank=0] step=400 | CRITIC_UPDATE | loss=0.171875 grad_norm=0.6128
+[2026-04-21 18:41:49] [distillation pid=1388287 rank=0] step=410 | CRITIC_UPDATE | loss=0.122070 grad_norm=1.2655
+[2026-04-21 18:48:06] [distillation pid=1388287 rank=0] step=420 | CRITIC_UPDATE | loss=0.113770 grad_norm=0.4562
+[2026-04-21 18:54:16] [distillation pid=1388287 rank=0] step=430 | CRITIC_UPDATE | loss=0.188477 grad_norm=0.5554
+[2026-04-21 19:00:31] [distillation pid=1388287 rank=0] step=440 | CRITIC_UPDATE | loss=0.206055 grad_norm=0.4942
+[2026-04-21 19:06:58] [distillation pid=1388287 rank=0] step=450 | CRITIC_UPDATE | loss=0.195312 grad_norm=0.6045
+[2026-04-21 19:13:10] [distillation pid=1388287 rank=0] step=460 | CRITIC_UPDATE | loss=0.110352 grad_norm=1.0589
+[2026-04-21 19:19:27] [distillation pid=1388287 rank=0] step=470 | CRITIC_UPDATE | loss=0.235352 grad_norm=0.6796
+[2026-04-21 19:25:48] [distillation pid=1388287 rank=0] step=480 | CRITIC_UPDATE | loss=0.124023 grad_norm=1.1928
+[2026-04-21 19:32:07] [distillation pid=1388287 rank=0] step=490 | CRITIC_UPDATE | loss=0.075195 grad_norm=0.5778
+[2026-04-21 19:38:46] [distillation pid=1388287 rank=0] step=500 | CRITIC_UPDATE | loss=0.139648 grad_norm=0.5685
+[2026-04-21 19:44:54] [distillation pid=1388287 rank=0] step=510 | CRITIC_UPDATE | loss=0.115234 grad_norm=0.5025
+[2026-04-21 19:51:09] [distillation pid=1388287 rank=0] step=520 | CRITIC_UPDATE | loss=0.150391 grad_norm=0.3158
+[2026-04-21 19:57:37] [distillation pid=1388287 rank=0] step=530 | CRITIC_UPDATE | loss=0.041748 grad_norm=0.6765
+[2026-04-21 20:04:02] [distillation pid=1388287 rank=0] step=540 | CRITIC_UPDATE | loss=0.113281 grad_norm=0.8172
+[2026-04-21 20:10:29] [distillation pid=1388287 rank=0] step=550 | CRITIC_UPDATE | loss=0.141602 grad_norm=1.0341
+[2026-04-21 20:16:36] [distillation pid=1388287 rank=0] step=560 | CRITIC_UPDATE | loss=0.119629 grad_norm=0.3906
+[2026-04-21 20:22:55] [distillation pid=1388287 rank=0] step=570 | CRITIC_UPDATE | loss=0.119141 grad_norm=1.8436
+[2026-04-21 20:29:09] [distillation pid=1388287 rank=0] step=580 | CRITIC_UPDATE | loss=0.134766 grad_norm=0.6369
+[2026-04-21 20:35:37] [distillation pid=1388287 rank=0] step=590 | CRITIC_UPDATE | loss=0.190430 grad_norm=0.3892
+[2026-04-21 20:42:04] [distillation pid=1388287 rank=0] step=600 | CRITIC_UPDATE | loss=0.152344 grad_norm=0.5244
+[2026-04-21 20:48:02] [distillation pid=1388287 rank=0] step=610 | CRITIC_UPDATE | loss=0.152344 grad_norm=0.6103
+[2026-04-21 20:54:33] [distillation pid=1388287 rank=0] step=620 | CRITIC_UPDATE | loss=0.245117 grad_norm=1.3488
+[2026-04-21 21:00:55] [distillation pid=1388287 rank=0] step=630 | CRITIC_UPDATE | loss=0.141602 grad_norm=0.3968
+[2026-04-21 21:07:20] [distillation pid=1388287 rank=0] step=640 | CRITIC_UPDATE | loss=0.195312 grad_norm=0.4312
+[2026-04-21 21:13:53] [distillation pid=1388287 rank=0] step=650 | CRITIC_UPDATE | loss=0.216797 grad_norm=0.8147
+[2026-04-21 21:20:18] [distillation pid=1388287 rank=0] step=660 | CRITIC_UPDATE | loss=0.061279 grad_norm=0.5249
+[2026-04-21 21:26:53] [distillation pid=1388287 rank=0] step=670 | CRITIC_UPDATE | loss=0.147461 grad_norm=0.4058
+[2026-04-21 21:33:06] [distillation pid=1388287 rank=0] step=680 | CRITIC_UPDATE | loss=0.124512 grad_norm=0.2088
+[2026-04-21 21:39:25] [distillation pid=1388287 rank=0] step=690 | CRITIC_UPDATE | loss=0.087402 grad_norm=0.9901
+[2026-04-21 21:45:49] [distillation pid=1388287 rank=0] step=700 | CRITIC_UPDATE | loss=0.123047 grad_norm=0.4181
+[2026-04-21 21:52:13] [distillation pid=1388287 rank=0] step=710 | CRITIC_UPDATE | loss=0.129883 grad_norm=0.7211
+[2026-04-21 21:58:14] [distillation pid=1388287 rank=0] step=720 | CRITIC_UPDATE | loss=0.223633 grad_norm=0.6674
+[2026-04-21 22:04:24] [distillation pid=1388287 rank=0] step=730 | CRITIC_UPDATE | loss=0.145508 grad_norm=0.2874
+[2026-04-21 22:11:03] [distillation pid=1388287 rank=0] step=740 | CRITIC_UPDATE | loss=0.165039 grad_norm=0.7493
+[2026-04-21 22:17:30] [distillation pid=1388287 rank=0] step=750 | CRITIC_UPDATE | loss=0.144531 grad_norm=0.7415
+[2026-04-21 22:23:56] [distillation pid=1388287 rank=0] step=760 | CRITIC_UPDATE | loss=0.134766 grad_norm=0.8290
+[2026-04-21 22:30:22] [distillation pid=1388287 rank=0] step=770 | CRITIC_UPDATE | loss=0.168945 grad_norm=0.2821
+[2026-04-21 22:36:48] [distillation pid=1388287 rank=0] step=780 | CRITIC_UPDATE | loss=0.200195 grad_norm=0.2833
+[2026-04-21 22:43:24] [distillation pid=1388287 rank=0] step=790 | CRITIC_UPDATE | loss=0.132812 grad_norm=0.7991
+[2026-04-21 22:50:00] [distillation pid=1388287 rank=0] step=800 | CRITIC_UPDATE | loss=0.129883 grad_norm=1.3723
+[2026-04-21 22:56:40] [distillation pid=1388287 rank=0] step=810 | CRITIC_UPDATE | loss=0.102539 grad_norm=0.9621
+[2026-04-21 23:03:08] [distillation pid=1388287 rank=0] step=820 | CRITIC_UPDATE | loss=0.143555 grad_norm=0.8185
+[2026-04-21 23:09:31] [distillation pid=1388287 rank=0] step=830 | CRITIC_UPDATE | loss=0.113770 grad_norm=0.3177
+[2026-04-21 23:15:59] [distillation pid=1388287 rank=0] step=840 | CRITIC_UPDATE | loss=0.136719 grad_norm=0.1875
+[2026-04-21 23:22:17] [distillation pid=1388287 rank=0] step=850 | CRITIC_UPDATE | loss=0.114258 grad_norm=0.4426
+[2026-04-21 23:28:46] [distillation pid=1388287 rank=0] step=860 | CRITIC_UPDATE | loss=0.132812 grad_norm=1.1782
+[2026-04-21 23:35:09] [distillation pid=1388287 rank=0] step=870 | CRITIC_UPDATE | loss=0.131836 grad_norm=0.4600
+[2026-04-21 23:41:14] [distillation pid=1388287 rank=0] step=880 | CRITIC_UPDATE | loss=0.236328 grad_norm=0.5453
+[2026-04-21 23:47:24] [distillation pid=1388287 rank=0] step=890 | CRITIC_UPDATE | loss=0.152344 grad_norm=0.5759
+[2026-04-21 23:53:55] [distillation pid=1388287 rank=0] step=900 | CRITIC_UPDATE | loss=0.178711 grad_norm=0.5679
+[2026-04-22 00:00:11] [distillation pid=1388287 rank=0] step=910 | CRITIC_UPDATE | loss=0.105957 grad_norm=1.9813
+[2026-04-22 00:06:19] [distillation pid=1388287 rank=0] step=920 | CRITIC_UPDATE | loss=0.121582 grad_norm=0.4579
+[2026-04-22 00:12:46] [distillation pid=1388287 rank=0] step=930 | CRITIC_UPDATE | loss=0.091797 grad_norm=0.5742
+[2026-04-22 00:18:49] [distillation pid=1388287 rank=0] step=940 | CRITIC_UPDATE | loss=0.289062 grad_norm=0.4256
+[2026-04-22 00:25:28] [distillation pid=1388287 rank=0] step=950 | CRITIC_UPDATE | loss=0.341797 grad_norm=0.5892
+[2026-04-22 00:31:47] [distillation pid=1388287 rank=0] step=960 | CRITIC_UPDATE | loss=1.054688 grad_norm=0.7432
+[2026-04-22 00:38:14] [distillation pid=1388287 rank=0] step=970 | CRITIC_UPDATE | loss=0.167969 grad_norm=0.6380
+[2026-04-22 00:44:33] [distillation pid=1388287 rank=0] step=980 | CRITIC_UPDATE | loss=0.125000 grad_norm=0.5026
+[2026-04-22 00:50:46] [distillation pid=1388287 rank=0] step=990 | CRITIC_UPDATE | loss=0.136719 grad_norm=0.2820
+[2026-04-22 00:57:26] [distillation pid=1388287 rank=0] step=1000 | CRITIC_UPDATE | loss=0.109863 grad_norm=0.9010
+[2026-04-22 01:03:57] [distillation pid=1388287 rank=0] step=1010 | CRITIC_UPDATE | loss=0.125977 grad_norm=1.3710
+[2026-04-22 01:10:21] [distillation pid=1388287 rank=0] step=1020 | CRITIC_UPDATE | loss=0.130859 grad_norm=0.4109
+[2026-04-22 01:16:19] [distillation pid=1388287 rank=0] step=1030 | CRITIC_UPDATE | loss=0.203125 grad_norm=0.6611
+[2026-04-22 01:22:33] [distillation pid=1388287 rank=0] step=1040 | CRITIC_UPDATE | loss=0.121094 grad_norm=1.4429
+[2026-04-22 01:28:50] [distillation pid=1388287 rank=0] step=1050 | CRITIC_UPDATE | loss=0.070801 grad_norm=0.6373
+
+================================================================================
+DMD-DIAG SUMMARY LINES (with step, pred_real, and generator_loss)
+================================================================================
+[2026-04-21 14:33:08] [DMD-DIAG] step=5 | t=677 | pred_real: mean=0.171542 std=1.083193 | pred_fake: mean=0.202148 std=1.085938 | diff: mean=0.149153 max=2.486346
+[2026-04-21 14:33:08] [DMD-DIAG]   generator_loss=0.260337 | total_loss=0.260337 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 14:48:47] [DMD-DIAG] step=10 | t=245 | pred_real: mean=0.036180 std=1.002900 | pred_fake: mean=0.038086 std=1.054688 | diff: mean=0.075231 max=1.361524
+[2026-04-21 14:48:47] [DMD-DIAG]   generator_loss=0.098601 | total_loss=0.098601 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 15:04:48] [DMD-DIAG] step=15 | t=979 | pred_real: mean=-0.149621 std=1.206765 | pred_fake: mean=-0.137695 std=1.117188 | diff: mean=0.305973 max=4.070545
+[2026-04-21 15:04:48] [DMD-DIAG]   generator_loss=0.428439 | total_loss=0.428439 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 15:20:15] [DMD-DIAG] step=20 | t=927 | pred_real: mean=-0.191938 std=1.363227 | pred_fake: mean=-0.187500 std=1.351562 | diff: mean=0.144527 max=3.111809
+[2026-04-21 15:20:15] [DMD-DIAG]   generator_loss=0.272337 | total_loss=0.272337 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 15:36:26] [DMD-DIAG] step=25 | t=687 | pred_real: mean=-0.170630 std=1.340003 | pred_fake: mean=-0.170898 std=1.343750 | diff: mean=0.075794 max=4.085732
+[2026-04-21 15:36:26] [DMD-DIAG]   generator_loss=0.591564 | total_loss=0.591564 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 15:52:48] [DMD-DIAG] step=30 | t=892 | pred_real: mean=-0.091823 std=0.978868 | pred_fake: mean=-0.101562 std=0.957031 | diff: mean=0.142424 max=2.680603
+[2026-04-21 15:52:48] [DMD-DIAG]   generator_loss=0.256339 | total_loss=0.256339 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 16:08:29] [DMD-DIAG] step=35 | t=546 | pred_real: mean=-0.085011 std=1.091908 | pred_fake: mean=-0.089355 std=1.093750 | diff: mean=0.091984 max=1.662802
+[2026-04-21 16:08:29] [DMD-DIAG]   generator_loss=0.125420 | total_loss=0.125420 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 16:24:39] [DMD-DIAG] step=40 | t=756 | pred_real: mean=-0.038579 std=1.300395 | pred_fake: mean=-0.044678 std=1.281250 | diff: mean=0.118615 max=2.022772
+[2026-04-21 16:24:39] [DMD-DIAG]   generator_loss=0.213473 | total_loss=0.213473 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 16:40:51] [DMD-DIAG] step=45 | t=903 | pred_real: mean=-0.072805 std=1.539255 | pred_fake: mean=-0.073730 std=1.546875 | diff: mean=0.119815 max=3.103850
+[2026-04-21 16:40:51] [DMD-DIAG]   generator_loss=0.321602 | total_loss=0.321602 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 16:56:42] [DMD-DIAG] step=50 | t=980 | pred_real: mean=-0.223734 std=1.480238 | pred_fake: mean=-0.239258 std=1.500000 | diff: mean=0.156541 max=3.449576
+[2026-04-21 16:56:42] [DMD-DIAG]   generator_loss=0.665880 | total_loss=0.665880 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 17:12:15] [DMD-DIAG] step=55 | t=942 | pred_real: mean=-0.171026 std=1.274331 | pred_fake: mean=-0.172852 std=1.257812 | diff: mean=0.141957 max=3.134962
+[2026-04-21 17:12:15] [DMD-DIAG]   generator_loss=0.321683 | total_loss=0.321683 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 17:27:50] [DMD-DIAG] step=60 | t=720 | pred_real: mean=-0.184623 std=1.386687 | pred_fake: mean=-0.186523 std=1.390625 | diff: mean=0.099295 max=2.175368
+[2026-04-21 17:27:50] [DMD-DIAG]   generator_loss=0.208296 | total_loss=0.208296 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 17:43:44] [DMD-DIAG] step=65 | t=859 | pred_real: mean=-0.183691 std=1.317550 | pred_fake: mean=-0.189453 std=1.304688 | diff: mean=0.131209 max=2.994522
+[2026-04-21 17:43:44] [DMD-DIAG]   generator_loss=0.277281 | total_loss=0.277281 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 18:00:03] [DMD-DIAG] step=70 | t=767 | pred_real: mean=-0.150228 std=1.257475 | pred_fake: mean=-0.152344 std=1.257812 | diff: mean=0.103994 max=2.219794
+[2026-04-21 18:00:03] [DMD-DIAG]   generator_loss=0.206584 | total_loss=0.206584 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 18:16:02] [DMD-DIAG] step=75 | t=887 | pred_real: mean=0.033532 std=1.120342 | pred_fake: mean=0.031494 std=1.093750 | diff: mean=0.131458 max=2.496744
+[2026-04-21 18:16:02] [DMD-DIAG]   generator_loss=0.407923 | total_loss=0.407923 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 18:32:02] [DMD-DIAG] step=80 | t=465 | pred_real: mean=-0.236115 std=0.935352 | pred_fake: mean=-0.233398 std=0.933594 | diff: mean=0.063586 max=1.212622
+[2026-04-21 18:32:02] [DMD-DIAG]   generator_loss=0.397885 | total_loss=0.397885 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 18:47:30] [DMD-DIAG] step=85 | t=776 | pred_real: mean=-0.148144 std=1.289029 | pred_fake: mean=-0.144531 std=1.289062 | diff: mean=0.099911 max=2.349203
+[2026-04-21 18:47:30] [DMD-DIAG]   generator_loss=0.201662 | total_loss=0.201662 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 19:03:09] [DMD-DIAG] step=90 | t=545 | pred_real: mean=-0.020231 std=1.214381 | pred_fake: mean=-0.017700 std=1.203125 | diff: mean=0.088623 max=4.076788
+[2026-04-21 19:03:09] [DMD-DIAG]   generator_loss=0.188838 | total_loss=0.188838 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 19:18:49] [DMD-DIAG] step=95 | t=806 | pred_real: mean=-0.148525 std=1.246568 | pred_fake: mean=-0.139648 std=1.226562 | diff: mean=0.114937 max=2.244967
+[2026-04-21 19:18:49] [DMD-DIAG]   generator_loss=0.211986 | total_loss=0.211986 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 19:34:45] [DMD-DIAG] step=100 | t=980 | pred_real: mean=0.041293 std=1.142541 | pred_fake: mean=0.107910 std=1.234375 | diff: mean=0.309348 max=3.800136
+[2026-04-21 19:34:45] [DMD-DIAG]   generator_loss=0.471229 | total_loss=0.471229 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 19:50:36] [DMD-DIAG] step=105 | t=684 | pred_real: mean=-0.072596 std=1.105079 | pred_fake: mean=-0.073242 std=1.101562 | diff: mean=0.105103 max=1.806824
+[2026-04-21 19:50:36] [DMD-DIAG]   generator_loss=0.235844 | total_loss=0.235844 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 20:06:35] [DMD-DIAG] step=110 | t=980 | pred_real: mean=-0.082225 std=1.100500 | pred_fake: mean=-0.087891 std=1.046875 | diff: mean=0.226590 max=6.059123
+[2026-04-21 20:06:35] [DMD-DIAG]   generator_loss=0.640860 | total_loss=0.640860 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 20:22:17] [DMD-DIAG] step=115 | t=770 | pred_real: mean=0.028672 std=1.174724 | pred_fake: mean=0.022339 std=1.164062 | diff: mean=0.105698 max=2.221825
+[2026-04-21 20:22:17] [DMD-DIAG]   generator_loss=0.205408 | total_loss=0.205408 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 20:38:12] [DMD-DIAG] step=120 | t=894 | pred_real: mean=-0.165697 std=1.402776 | pred_fake: mean=-0.169922 std=1.390625 | diff: mean=0.115556 max=2.592352
+[2026-04-21 20:38:12] [DMD-DIAG]   generator_loss=0.315054 | total_loss=0.315054 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 20:53:57] [DMD-DIAG] step=125 | t=575 | pred_real: mean=-0.050252 std=1.147351 | pred_fake: mean=-0.050781 std=1.148438 | diff: mean=0.085960 max=1.473141
+[2026-04-21 20:53:57] [DMD-DIAG]   generator_loss=0.150557 | total_loss=0.150557 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 21:09:53] [DMD-DIAG] step=130 | t=946 | pred_real: mean=-0.185783 std=1.357606 | pred_fake: mean=-0.181641 std=1.359375 | diff: mean=0.132014 max=3.129018
+[2026-04-21 21:09:53] [DMD-DIAG]   generator_loss=0.344700 | total_loss=0.344700 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 21:26:20] [DMD-DIAG] step=135 | t=201 | pred_real: mean=-0.100179 std=1.192314 | pred_fake: mean=-0.102539 std=1.210938 | diff: mean=0.069106 max=0.564178
+[2026-04-21 21:26:20] [DMD-DIAG]   generator_loss=0.157994 | total_loss=0.157994 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 21:41:51] [DMD-DIAG] step=140 | t=908 | pred_real: mean=-0.138746 std=1.414004 | pred_fake: mean=-0.131836 std=1.398438 | diff: mean=0.110913 max=2.829154
+[2026-04-21 21:41:51] [DMD-DIAG]   generator_loss=0.265283 | total_loss=0.265283 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 21:57:44] [DMD-DIAG] step=145 | t=934 | pred_real: mean=-0.116950 std=1.430357 | pred_fake: mean=-0.121094 std=1.421875 | diff: mean=0.136178 max=3.714135
+[2026-04-21 21:57:44] [DMD-DIAG]   generator_loss=0.391012 | total_loss=0.391012 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 22:13:35] [DMD-DIAG] step=150 | t=946 | pred_real: mean=-0.109811 std=1.371359 | pred_fake: mean=-0.104492 std=1.343750 | diff: mean=0.153950 max=2.964814
+[2026-04-21 22:13:35] [DMD-DIAG]   generator_loss=0.379796 | total_loss=0.379796 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 22:29:44] [DMD-DIAG] step=155 | t=408 | pred_real: mean=-0.093547 std=0.981907 | pred_fake: mean=-0.092773 std=0.980469 | diff: mean=0.078012 max=1.037972
+[2026-04-21 22:29:44] [DMD-DIAG]   generator_loss=0.153653 | total_loss=0.153653 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 22:45:58] [DMD-DIAG] step=160 | t=578 | pred_real: mean=-0.111530 std=0.847916 | pred_fake: mean=-0.109375 std=0.835938 | diff: mean=0.083442 max=1.453778
+[2026-04-21 22:45:58] [DMD-DIAG]   generator_loss=0.150558 | total_loss=0.150558 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 23:02:32] [DMD-DIAG] step=165 | t=783 | pred_real: mean=-0.119566 std=1.352763 | pred_fake: mean=-0.119629 std=1.335938 | diff: mean=0.104369 max=2.129110
+[2026-04-21 23:02:32] [DMD-DIAG]   generator_loss=0.222749 | total_loss=0.222749 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 23:18:38] [DMD-DIAG] step=170 | t=842 | pred_real: mean=-0.114063 std=1.385492 | pred_fake: mean=-0.116211 std=1.382812 | diff: mean=0.090936 max=2.289918
+[2026-04-21 23:18:38] [DMD-DIAG]   generator_loss=0.517946 | total_loss=0.517946 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 23:34:33] [DMD-DIAG] step=175 | t=955 | pred_real: mean=-0.106714 std=0.985706 | pred_fake: mean=-0.109375 std=0.953125 | diff: mean=0.214217 max=2.684772
+[2026-04-21 23:34:33] [DMD-DIAG]   generator_loss=0.398738 | total_loss=0.398738 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-21 23:50:02] [DMD-DIAG] step=180 | t=890 | pred_real: mean=-0.146693 std=1.141020 | pred_fake: mean=-0.150391 std=1.117188 | diff: mean=0.135521 max=2.386886
+[2026-04-21 23:50:02] [DMD-DIAG]   generator_loss=0.263978 | total_loss=0.263978 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 00:05:49] [DMD-DIAG] step=185 | t=980 | pred_real: mean=-0.104510 std=1.284636 | pred_fake: mean=-0.070312 std=1.312500 | diff: mean=0.257840 max=5.179959
+[2026-04-22 00:05:49] [DMD-DIAG]   generator_loss=0.585585 | total_loss=0.585585 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 00:21:33] [DMD-DIAG] step=190 | t=942 | pred_real: mean=-0.119875 std=1.354230 | pred_fake: mean=-0.114746 std=1.343750 | diff: mean=0.137139 max=2.642241
+[2026-04-22 00:21:33] [DMD-DIAG]   generator_loss=0.403524 | total_loss=0.403524 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 00:37:43] [DMD-DIAG] step=195 | t=297 | pred_real: mean=-0.019107 std=1.131264 | pred_fake: mean=-0.018188 std=1.132812 | diff: mean=0.054375 max=0.638005
+[2026-04-22 00:37:43] [DMD-DIAG]   generator_loss=0.304993 | total_loss=0.304993 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 00:53:17] [DMD-DIAG] step=200 | t=912 | pred_real: mean=-0.107319 std=1.224105 | pred_fake: mean=-0.108398 std=1.210938 | diff: mean=0.132409 max=4.603835
+[2026-04-22 00:53:17] [DMD-DIAG]   generator_loss=0.590447 | total_loss=0.590447 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 01:09:43] [DMD-DIAG] step=205 | t=737 | pred_real: mean=-0.092776 std=1.197018 | pred_fake: mean=-0.095703 std=1.179688 | diff: mean=0.101454 max=1.959046
+[2026-04-22 01:09:43] [DMD-DIAG]   generator_loss=0.219694 | total_loss=0.219694 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None
+[2026-04-22 01:25:19] [DMD-DIAG] step=210 | t=955 | pred_real: mean=-0.172218 std=1.216462 | pred_fake: mean=-0.164062 std=1.218750 | diff: mean=0.119123 max=3.186399
+[2026-04-22 01:25:19] [DMD-DIAG]   generator_loss=0.557938 | total_loss=0.557938 | pred_image shape=[1, 21, 16, 60, 104] | gradient_mask=None

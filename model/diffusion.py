@@ -93,12 +93,21 @@ class CausalDiffusion(BaseModel):
             uniform_timestep=False
         )
         timestep = self.scheduler.timesteps[index].to(dtype=self.dtype, device=self.device)
+
+        # I2V with independent_first_frame: keep first frame clean (timestep=0)
+        if initial_latent is not None and self.independent_first_frame:
+            timestep[:, 0] = 0
+
         noisy_latents = self.scheduler.add_noise(
             clean_latent.flatten(0, 1),
             noise.flatten(0, 1),
             timestep.flatten(0, 1)
         ).unflatten(0, (batch_size, num_frame))
         training_target = self.scheduler.training_target(clean_latent, noise, timestep)
+
+        # I2V with independent_first_frame: replace first frame with initial_latent
+        if initial_latent is not None and self.independent_first_frame:
+            noisy_latents = torch.cat([initial_latent, noisy_latents[:, 1:]], dim=1)
 
         # Step 3: Noise augmentation, also add small noise to clean context latents
         if self.noise_augmentation_max_timestep > 0:
@@ -111,11 +120,16 @@ class CausalDiffusion(BaseModel):
                 uniform_timestep=False
             )
             timestep_clean_aug = self.scheduler.timesteps[index_clean_aug].to(dtype=self.dtype, device=self.device)
+            # I2V: first frame of clean_x also kept clean
+            if initial_latent is not None and self.independent_first_frame:
+                timestep_clean_aug[:, 0] = 0
             clean_latent_aug = self.scheduler.add_noise(
                 clean_latent.flatten(0, 1),
                 noise.flatten(0, 1),
                 timestep_clean_aug.flatten(0, 1)
             ).unflatten(0, (batch_size, num_frame))
+            if initial_latent is not None and self.independent_first_frame:
+                clean_latent_aug = torch.cat([initial_latent, clean_latent_aug[:, 1:]], dim=1)
         else:
             clean_latent_aug = clean_latent
             timestep_clean_aug = None
@@ -134,7 +148,14 @@ class CausalDiffusion(BaseModel):
             flow_pred.float(), training_target.float(), reduction='none'
         ).mean(dim=(2, 3, 4))
         loss = loss * self.scheduler.training_weight(timestep).unflatten(0, (batch_size, num_frame))
-        loss = loss.mean()
+
+        # I2V with independent_first_frame: exclude first frame from loss
+        if initial_latent is not None and self.independent_first_frame:
+            loss_mask = torch.ones(batch_size, num_frame, device=loss.device)
+            loss_mask[:, 0] = 0.0
+            loss = (loss * loss_mask).sum() / loss_mask.sum()
+        else:
+            loss = loss.mean()
 
         log_dict = {
             "x0": clean_latent.detach(),

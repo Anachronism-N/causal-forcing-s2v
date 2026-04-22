@@ -169,17 +169,25 @@ def main():
         latents = torch.randn(
             [1, args.num_frames, args.lat_c, args.lat_h, args.lat_w], dtype=torch.float32, device=device)
 
+        # I2V: keep first frame clean (use initial_latent from clean_latent)
+        if args.independent_first_frame:
+            latents[:, 0:1] = first_frame_latent
+
         noisy_input = []
 
         for progress_id, t in enumerate(tqdm(scheduler.timesteps, disable=(dist.get_rank() != 0))):
             timestep = t * torch.ones([1, args.num_frames], device=device, dtype=torch.float32)
+            # I2V: first frame timestep = 0 (clean, no denoising needed)
+            if args.independent_first_frame:
+                timestep[:, 0] = 0
             noisy_input.append(latents)
 
+            # Use DF path (no clean_x) for I2V, compatible with blockwise causal mask
             f_cond, x0_pred_cond = model(
-                latents, conditional_dict, timestep, clean_x=clean_latent)
+                latents, conditional_dict, timestep)
 
             f_uncond, x0_pred_uncond = model(
-                latents, unconditional_dict_with_i2v, timestep, clean_x=clean_latent)
+                latents, unconditional_dict_with_i2v, timestep)
 
             flow_pred = f_uncond + args.guidance_scale * (f_cond - f_uncond)
 
@@ -188,6 +196,10 @@ def main():
                 timestep.flatten(0, 1),
                 latents.flatten(0, 1)
             ).unflatten(dim=0, sizes=flow_pred.shape[:2])
+
+            # I2V: restore first frame to clean after each step
+            if args.independent_first_frame:
+                latents[:, 0:1] = first_frame_latent
 
         noisy_input.append(latents)
         noisy_input.append(clean_latent)

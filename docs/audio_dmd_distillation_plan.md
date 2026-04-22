@@ -184,7 +184,11 @@ Stage 3 Generator checkpoint:
 
 ## 实现步骤
 
+> **注意**：以下 Step 1-7 为初始规划方案（直接修改现有文件）。实际实现采用了**独立 `_s2v` 文件**的方案，避免影响 Stage 1-3。实际实现细节见文档末尾的「实现状态（已完成）」章节。
+
 ### Step 1：音频模块整合到 causal-forcing-it2v
+
+> **实际实现**：音频模块放在 `wan/modules/audio_proj.py`、`wan/modules/audio_attention.py`、`wan/models/wav2vec.py`，而非规划中的 `audio/` 目录。CausalWanModel 的音频版本为独立的 `wan/modules/causal_model_s2v.py`，原 `causal_model.py` 未被修改。
 
 #### 1.1 新建音频模块目录
 
@@ -641,44 +645,85 @@ $$\mathcal{L}_{\text{DMD}} = \frac{1}{2}\left\|x_0 - \left(x_0 - \frac{\hat\epsi
 
 ---
 
-## 代码修改清单
+## 实现状态（已完成）
 
-### 新增文件
+> 以下为实际实现结果，与上方规划阶段的设计有所调整。核心原则：**所有 S2V 代码使用独立的 `_s2v` 后缀文件，不修改 Stage 1-3 已有代码**（唯一例外：`utils/wan_wrapper.py` 增加向后兼容的可选参数）。
+
+### 实现方案与规划的差异
+
+| 规划 | 实际实现 | 原因 |
+|------|---------|------|
+| 修改 `wan/modules/causal_model.py` 增加音频 | 新建 `wan/modules/causal_model_s2v.py`（完整副本，含音频） | 避免影响 Stage 1-3 |
+| 修改 `wan/modules/model.py` 增加音频 | 不修改；Fake Score 使用 `InfiniteTalkWrapper`（14B 教师模型） | Critic 直接用 InfiniteTalk |
+| 修改 `model/base.py` | 新建 `model/base_s2v.py` | 独立文件不影响原有导入 |
+| 修改 `model/dmd.py` | 新建 `model/dmd_s2v.py` | 独立文件 |
+| 修改 `trainer/distillation.py` | 新建 `trainer/distillation_s2v.py` | 独立文件 |
+| 修改 `inference.py` | 新建 `inference_s2v.py` | 独立文件 |
+| 音频模块放在 `audio/` 目录 | 放在 `wan/modules/`（audio_proj.py, audio_attention.py）和 `wan/models/`（wav2vec.py） | 与参考仓库保持一致 |
+| InfiniteTalk 用 `WanDiffusionWrapper` 封装 | 独立的 `InfiniteTalkWrapper` 类（`utils/infinitetalk_wrapper.py`） | InfiniteTalk 前向接口不同 |
+
+### 代码修改清单
+
+#### 新增文件
 
 | 文件 | 说明 |
 |------|------|
-| `audio/__init__.py` | 音频模块包 |
-| `audio/audio_proj.py` | AudioProjModel（从 InfiniteTalk 提取） |
-| `audio/audio_attn.py` | SingleStreamMutiAttention（从 InfiniteTalk 提取） |
-| `audio/wav2vec2.py` | Wav2Vec2 音频编码器封装 |
-| `utils/audio_dataset.py` | AudioVideoMetaDataset（读取 metadata.jsonl） |
-| `configs/audio_causal_dmd_framewise.yaml` | Stage 4 训练配置 |
+| `wan/modules/audio_proj.py` | AudioProjModel — wav2vec2 滑动窗口投影，每帧输出 32 个 audio token |
+| `wan/modules/audio_attention.py` | AudioCrossAttention — DiT block 内的音频交叉注意力 |
+| `wan/modules/causal_model_s2v.py` | 含音频支持的 CausalWanModel（从参考仓库完整复制，1332行） |
+| `wan/models/wav2vec.py` | Wav2VecModel 封装（chinese-wav2vec2-base，12层，768维） |
+| `wan/models/__init__.py` | 空文件，Python 包初始化 |
+| `utils/infinitetalk_wrapper.py` | InfiniteTalk 教师模型封装，加载 14B base + safetensors 覆盖；lazy import |
+| `utils/dataset_s2v.py` | `TextVideoAudioPairDataset`（训练）+ `TextImageAudioPairInferenceDataset`（推理） |
+| `model/base_s2v.py` | S2V BaseModel — InfiniteTalk 教师、Wav2Vec2 编码器、use_teacher_as_critic |
+| `model/dmd_s2v.py` | S2V DMD — audio_feat_align_loss、audio_cfg_loss、_build_no_audio_dict |
+| `trainer/distillation_s2v.py` | S2V Trainer — 音频 FSDP 包装、InfiniteTalk 格式转换、音频数据集 |
+| `configs/s2v_stage4_audio_dmd.yaml` | Stage 4 训练配置（use_audio、InfiniteTalk 路径、wav2vec 参数等） |
+| `inference_s2v.py` | S2V 推理脚本 — 始终启用音频，含 wav2vec2 编码和音频模块初始化 |
 
-### 修改文件
+#### 修改的已有文件
 
-| 文件 | 修改内容 |
-|------|---------|
-| `wan/modules/causal_model.py` | `CausalWanAttentionBlock` 增加 `audio_cross_attn`；`CausalWanModel` 增加 `AudioProjModel` 和 audio forward |
-| `wan/modules/model.py` | `WanAttentionBlock` 增加 `audio_cross_attn`（用于 Fake Score） |
-| `utils/wan_wrapper.py` | 支持加载 safetensors；传递 `audio_embeds`；支持选择性加载音频模块权重 |
-| `model/base.py` | 初始化 Wav2Vec2；`encode_audio_conditions` 方法；Generator/Teacher/Critic 权重加载逻辑 |
-| `model/dmd.py` | null 音频条件支持；audio drop（CFG 训练）；辅助 regression loss |
-| `trainer/distillation.py` | 切换到 `AudioVideoMetaDataset`；训练循环加入音频编码；Fake Score CPU offload 配置 |
-| `pipeline/causal_inference.py` | 推理时按块切分音频 embeds |
-| `inference.py` | 增加 `--audio_path` 参数 |
+| 文件 | 修改内容 | 后向兼容性 |
+|------|---------|-----------|
+| `utils/wan_wrapper.py` | ① `__init__` 增加 `model_init_kwargs=None` 参数，当不为 None 时使用 `CausalWanModel_S2V` 初始化；② 新增 `_build_audio_windows`（静态方法）和 `_project_audio` 方法；③ `forward` 中增加 `audio_emb` / `audio_emb_raw` 提取和三重防护条件判断 | **完全兼容**：默认 `model_init_kwargs=None` 走原路径；`getattr(model, 'use_audio', False)` 对非音频模型返回 False；Stage 1-3 conditional_dict 不含音频键 |
+
+### 后向兼容性验证
+
+Stage 1-3 代码路径已验证零影响：
+- `model/base.py` 不传 `model_init_kwargs`，默认 `None` 走 `CausalWanModel.from_pretrained()` 原路径
+- `trainer/distillation.py` 不在 `conditional_dict` 中放音频键，三重防护全部跳过
+- Stage 1-3 配置文件无 `use_audio`，`getattr` 返回 `False`
+- 原有 `CausalWanModel`（`causal_model.py`）未被修改
+- `model/__init__.py` 原 `from .dmd import DMD` 导入不受影响
+
+### Import 验证
+
+所有 11 个模块均通过 Python import 测试（`infinitetalk` 包的导入已改为 lazy，仅在实际创建教师模型时才需要）。
 
 ---
 
-## 推理接口（目标）
+## 推理接口
 
 ```bash
-python inference.py \
-  --config_path configs/audio_causal_dmd_framewise.yaml \
-  --checkpoint_path outputs/audio_dmd_stage4/checkpoint_model_XXXXXX/model.pt \
-  --ref_image path/to/person.jpg \
-  --audio_path path/to/speech.wav \
-  --text_prompt "A person is speaking." \
+# Stage 4 S2V 推理（始终启用音频 + I2V）
+python inference_s2v.py \
+  --config_path configs/s2v_stage4_audio_dmd.yaml \
+  --checkpoint_path outputs/s2v_stage4/checkpoint_model_XXXXXX/model.pt \
+  --data_path path/to/inference_data/ \
+  --output_folder outputs/s2v_inference/ \
+  --wav2vec_path wan_models/chinese-wav2vec2-base \
+  --num_output_frames 81 \
   --use_ema
+```
+
+推理数据目录结构（`data_path`）：
+```
+inference_data/
+├── target_crop_info_*.json    # 元数据（含 prompt、音频路径等）
+├── <aspect>/                  # 参考图像（如 480x832/）
+│   └── *.png
+└── audio/                     # 音频文件
+    └── *.wav
 ```
 
 ---

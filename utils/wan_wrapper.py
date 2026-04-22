@@ -180,13 +180,19 @@ class WanDiffusionWrapper(torch.nn.Module):
             timestep_shift=8.0,
             is_causal=False,
             local_attn_size=-1,
-            sink_size=0
+            sink_size=0,
+            model_init_kwargs=None,
     ):
         super().__init__()
 
         if is_causal:
-            self.model = CausalWanModel.from_pretrained(
-                f"wan_models/{model_name}/", local_attn_size=local_attn_size, sink_size=sink_size)
+            if model_init_kwargs is not None:
+                # S2V Stage 4: use explicit kwargs (includes use_audio etc.)
+                from wan.modules.causal_model_s2v import CausalWanModel as CausalWanModel_S2V
+                self.model = CausalWanModel_S2V(**model_init_kwargs)
+            else:
+                self.model = CausalWanModel.from_pretrained(
+                    f"wan_models/{model_name}/", local_attn_size=local_attn_size, sink_size=sink_size)
         else:
             self.model = WanModel.from_pretrained(f"wan_models/{model_name}/")
         self.model.eval()
@@ -276,6 +282,62 @@ class WanDiffusionWrapper(torch.nn.Module):
         flow_pred = (xt - x0_pred) / sigma_t
         return flow_pred.to(original_dtype)
 
+    @staticmethod
+    def _build_audio_windows(audio_emb, audio_window=5):
+        """Build sliding window format for AudioProjModel from wav2vec2 hidden states.
+
+        Args:
+            audio_emb: [B, T_audio, 12, 768]
+        Returns:
+            first_frame_padded: [B, 1, audio_window, 12, 768]
+            latter_windows: [B, N_t-1, seq_len_vf, 12, 768]
+        """
+        B, T_audio, blocks, channels = audio_emb.shape
+        vae_scale = 4
+        first_frame_audio = audio_emb[:, :1]
+        latter_frame_audio = audio_emb[:, 1:]
+        N_t_minus_1 = latter_frame_audio.shape[1] // vae_scale
+        latter_frame_audio = latter_frame_audio.view(B, N_t_minus_1, vae_scale, blocks, channels)
+
+        middle_index = audio_window // 2
+        first_frame_padded = torch.zeros(
+            B, 1, audio_window, blocks, channels,
+            device=audio_emb.device, dtype=audio_emb.dtype)
+        first_frame_padded[:, :, middle_index:middle_index + 1] = first_frame_audio.unsqueeze(2)
+
+        seq_len_vf = audio_window + vae_scale - 1
+        latter_windows = torch.zeros(
+            B, N_t_minus_1, seq_len_vf, blocks, channels,
+            device=audio_emb.device, dtype=audio_emb.dtype)
+        start_pos = (seq_len_vf - vae_scale) // 2
+        latter_windows[:, :, start_pos:start_pos + vae_scale] = latter_frame_audio
+        for t_idx in range(N_t_minus_1):
+            if t_idx > 0:
+                latter_windows[:, t_idx, :start_pos] = latter_frame_audio[:, t_idx - 1, -start_pos:]
+            elif first_frame_audio.shape[1] > 0:
+                latter_windows[:, t_idx, start_pos - 1:start_pos] = first_frame_audio
+            remaining = seq_len_vf - start_pos - vae_scale
+            if remaining > 0 and t_idx < N_t_minus_1 - 1:
+                latter_windows[:, t_idx, start_pos + vae_scale:start_pos + vae_scale + remaining] = \
+                    latter_frame_audio[:, t_idx + 1, :remaining]
+        return first_frame_padded, latter_windows
+
+    def _project_audio(self, audio_emb_raw):
+        """Project raw wav2vec2 features through AudioProjModel.
+
+        Must be called within FSDP forward context for correct all-gather.
+
+        Args:
+            audio_emb_raw: [B, T_audio, 12, 768]
+        Returns:
+            audio_proj_tokens: [B, N_t, context_tokens, output_dim]
+        """
+        audio_proj = self.model.audio_proj
+        audio_window = audio_proj.seq_len
+        with torch.no_grad():
+            first_frame_padded, latter_windows = self._build_audio_windows(audio_emb_raw, audio_window)
+        return audio_proj(first_frame_padded, latter_windows)
+
     def forward(
         self,
         noisy_image_or_video: torch.Tensor, conditional_dict: dict,
@@ -294,6 +356,8 @@ class WanDiffusionWrapper(torch.nn.Module):
         # I2V 条件：CLIP 特征和 image latent (y)
         clip_fea = conditional_dict.get("clip_fea", None)
         y = conditional_dict.get("y", None)
+        # S2V audio condition
+        audio_emb = conditional_dict.get("audio_emb", None)
 
         # [B, F] -> [B]
         if self.uniform_timestep:
@@ -314,6 +378,14 @@ class WanDiffusionWrapper(torch.nn.Module):
                 i2v_kwargs["y"] = [u for u in y]  # batch 拆成 list
             else:
                 i2v_kwargs["y"] = y
+
+        # S2V audio: project raw wav2vec2 features if available
+        use_audio = getattr(self.model, 'use_audio', False)
+        audio_emb_raw = conditional_dict.get("audio_emb_raw", None)
+        if audio_emb_raw is not None and use_audio and hasattr(self.model, 'audio_proj'):
+            audio_emb = self._project_audio(audio_emb_raw)
+        if audio_emb is not None and use_audio:
+            i2v_kwargs["audio_emb"] = audio_emb
 
         logits = None
         # X0 prediction
