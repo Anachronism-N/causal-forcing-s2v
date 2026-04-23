@@ -72,6 +72,7 @@ def main():
     log(f"image_or_video_shape={config.image_or_video_shape}")
     log(f"audio_feat_align_weight={getattr(config, 'audio_feat_align_weight', 0.0)}")
     log(f"audio_cfg_loss_weight={getattr(config, 'audio_cfg_loss_weight', 0.0)}")
+    log(f"audio_only_cfg={getattr(config, 'audio_only_cfg', False)}")
 
     # 检查关键路径是否存在
     _check_paths(config)

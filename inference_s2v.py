@@ -14,7 +14,6 @@ Usage:
         --wav2vec_path wan_models/chinese-wav2vec2-base
 """
 import argparse
-import argparse
 import torch
 import os
 import numpy as np
@@ -210,7 +209,9 @@ def encode_audio(audio_wav, target_frames):
         )
         # 取 hidden_states[1:] = 12 个 encoder 层，跳过 embedding 层，对齐 InfiniteTalk
         audio_emb = torch.stack(embeddings.hidden_states[1:], dim=1).squeeze(0)
-        # audio_emb: [T_pixel, 12, 768] → unsqueeze batch → [1, T_pixel, 12, 768]
+        # audio_emb: [12, T_pixel, 768] → permute → [T_pixel, 12, 768]
+        audio_emb = audio_emb.permute(1, 0, 2)
+        # unsqueeze batch → [1, T_pixel, 12, 768]
         audio_emb = audio_emb.unsqueeze(0)
     return audio_emb.to(dtype=torch.bfloat16)  # [1, T_pixel, 12, 768]
 
@@ -243,18 +244,6 @@ if local_rank == 0:
 
 if dist.is_initialized():
     dist.barrier()
-
-def encode(self, videos: torch.Tensor) -> torch.Tensor:
-    device, dtype = videos[0].device, videos[0].dtype
-    scale = [self.mean.to(device=device, dtype=dtype),
-             1.0 / self.std.to(device=device, dtype=dtype)]
-    output = [
-        self.model.encode(u.unsqueeze(0), scale).float().squeeze(0)
-        for u in videos
-    ]
-
-    output = torch.stack(output, dim=0)
-    return output
 
 
 for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):

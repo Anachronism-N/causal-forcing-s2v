@@ -137,6 +137,20 @@ class Trainer:
             weight_decay=config.weight_decay
         )
 
+        # Exp D: add feat_align_proj params to generator optimizer
+        if hasattr(self.model, 'feat_align_proj'):
+            self.model.feat_align_proj = self.model.feat_align_proj.to(
+                device=self.device,
+                dtype=torch.bfloat16 if config.mixed_precision else torch.float32
+            )
+            feat_proj_params = list(self.model.feat_align_proj.parameters())
+            self.generator_optimizer.add_param_group({
+                'params': feat_proj_params,
+                'lr': config.lr
+            })
+            debug_log(f"[Exp D] feat_align_proj added to generator optimizer: "
+                      f"{sum(p.numel() for p in feat_proj_params)} params")
+
         self.critic_optimizer = torch.optim.AdamW(
             [param for param in self.model.fake_score.parameters()
              if param.requires_grad],
@@ -591,11 +605,17 @@ class Trainer:
         audio_emb_raw = None
 
         # Step 2: Extract the conditional infos
+        audio_only_cfg = getattr(self.config, 'audio_only_cfg', False)
         with torch.no_grad():
             conditional_dict = self.model.text_encoder(
                 text_prompts=text_prompts)
 
-            if not getattr(self, "unconditional_dict", None):
+            if audio_only_cfg:
+                # audio_only_cfg 模式：unconditional 保留真实文本，只 drop 音频
+                # 不缓存，因为每个 batch 的文本可能不同
+                unconditional_dict = {k: v.clone().detach()
+                                      for k, v in conditional_dict.items()}
+            elif not getattr(self, "unconditional_dict", None):
                 unconditional_dict = self.model.text_encoder(
                     text_prompts=[self.config.negative_prompt] * batch_size)
                 unconditional_dict = {k: v.detach()
@@ -603,6 +623,17 @@ class Trainer:
                 self.unconditional_dict = unconditional_dict  # cache the unconditional_dict
             else:
                 unconditional_dict = self.unconditional_dict
+
+            # Exp G: Cache negative_prompt embeddings for dual-CFG
+            # When audio_only_cfg=True, unconditional_dict has real text, but
+            # dual-CFG needs negative_prompt text separately for pred_no_text
+            self._negative_prompt_embeds = None
+            if getattr(self.config, 'teacher_dual_cfg', False):
+                if not hasattr(self, '_cached_neg_prompt_embeds'):
+                    neg_dict = self.model.text_encoder(
+                        text_prompts=[self.config.negative_prompt] * batch_size)
+                    self._cached_neg_prompt_embeds = neg_dict['prompt_embeds'].detach()
+                self._negative_prompt_embeds = self._cached_neg_prompt_embeds
 
             # I2V: 编码 CLIP 特征并构造 y (image latent + mask)
             if self.config.i2v and self.model.clip_encoder is not None:
@@ -694,7 +725,8 @@ class Trainer:
                 conditional_dict=conditional_dict,
                 unconditional_dict=unconditional_dict,
                 clean_latent=clean_latent,
-                initial_latent=image_latent if self.config.i2v else None
+                initial_latent=image_latent if self.config.i2v else None,
+                negative_prompt_embeds=getattr(self, '_negative_prompt_embeds', None),
             )
            
             generator_loss.backward()
@@ -819,6 +851,11 @@ class Trainer:
                             "dmdtrain_gradient_norm": generator_log_dict["dmdtrain_gradient_norm"].mean().item()
                         }
                     )
+                    # Log audio losses if present
+                    if 'audio_cfg_loss' in generator_log_dict:
+                        wandb_loss_dict['audio_cfg_loss'] = generator_log_dict['audio_cfg_loss'].mean().item()
+                    if 'audio_feat_align_loss' in generator_log_dict:
+                        wandb_loss_dict['audio_feat_align_loss'] = generator_log_dict['audio_feat_align_loss'].mean().item()
 
                 wandb_loss_dict.update(
                     {

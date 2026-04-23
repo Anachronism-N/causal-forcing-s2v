@@ -82,6 +82,27 @@ class DMD(SelfForcingModel):
         self._diag_counter = 0  # 诊断日志计数器
         self._diag_interval = 5  # 每 5 步打印一次详细诊断
 
+        # Exp C/D: MSE variant of audio_cfg_loss (replaces cosine similarity)
+        self.audio_cfg_loss_type = getattr(args, 'audio_cfg_loss_type', 'cosine')  # 'cosine' or 'mse'
+
+        # Exp D: Learnable projection for feat_align (replaces adaptive_avg_pool1d)
+        self.use_learnable_feat_proj = getattr(args, 'use_learnable_feat_proj', False)
+        if self.use_learnable_feat_proj:
+            teacher_dim = getattr(args, 'teacher_dim', 5120)
+            student_dim = getattr(args, 'student_dim', 1536)
+            self.feat_align_proj = torch.nn.Linear(teacher_dim, student_dim)
+            torch.nn.init.xavier_uniform_(self.feat_align_proj.weight)
+            torch.nn.init.zeros_(self.feat_align_proj.bias)
+            dmd_log(f"[Feat Align] Learnable projection: Linear({teacher_dim}, {student_dim})")
+
+        # Exp F: Teacher pure-audio CFG
+        self.teacher_audio_only_cfg = getattr(args, 'teacher_audio_only_cfg', False)
+
+        # Exp G: Teacher dual-CFG
+        self.teacher_dual_cfg = getattr(args, 'teacher_dual_cfg', False)
+        self.teacher_text_guidance_scale = getattr(args, 'teacher_text_guidance_scale', 3.0)
+        self.teacher_audio_guidance_scale = getattr(args, 'teacher_audio_guidance_scale', 3.0)
+
         # Score models 的 I2V 条件控制模式
         # - None / "full": 完整传递 clip_fea + y（默认，原始行为）
         # - "zero_all": clip_fea 全零 + y 全零（保持 in_dim=36 架构但无 I2V 信息）
@@ -183,10 +204,11 @@ class DMD(SelfForcingModel):
         self._audio_hooks_registered = True
 
     def _compute_audio_feat_align_loss(self) -> torch.Tensor:
-        """计算学生/教师模型的 audio_cross_attn 输出的 L2 特征对齐 loss。
+        """计算学生/教师模型的 audio_cross_attn 输出的特征对齐 loss。
 
-        对 self.audio_feat_align_layers 中所有层的特征取平均 L2 loss。
-        参考 FitD 等特征蒸馏工作：逐层 L2 + 平均，兼顾浅/中/深层信息。
+        对 self.audio_feat_align_layers 中所有层的特征取平均 loss。
+        use_learnable_feat_proj=True 时使用可学习 Linear 投影（Exp D）；
+        否则使用原始 L2 normalize + adaptive_avg_pool1d 方案。
 
         Returns:
             feat_loss: 标量 tensor
@@ -200,20 +222,45 @@ class DMD(SelfForcingModel):
             t_feat = self._teacher_audio_feats.get(layer_idx, None)
             if s_feat is None or t_feat is None:
                 continue
-            # 形状对齐：学生 [B, L_s, C_s]，教师 [B, L_t, C_t]
-            # 帧数可能相同（同为 21 帧），通道维度可能不同（1536 vs 5120）
-            # 统一 L2 归一化后做 feature matching（解耦量级依赖）
-            s_norm = F.normalize(s_feat.float(), dim=-1)  # [B, L, C_s]
-            t_norm = F.normalize(t_feat.float().detach(), dim=-1)  # [B, L, C_t]，教师不参与梯度
-            # 如果通道维度不同，用自适应 pool 对齐到学生维度
-            if s_norm.shape[-1] != t_norm.shape[-1]:
-                # [B, L, C_t] -> [B, C_t, L] -> avg pool -> [B, C_s, L] -> [B, L, C_s]
-                t_norm = F.adaptive_avg_pool1d(
-                    t_norm.transpose(1, 2),
-                    s_norm.shape[-1]
-                ).transpose(1, 2)
-            # L2 loss（归一化后等价于 2 - 2*cosine，但在特征空间更稳定）
-            losses.append(F.mse_loss(s_norm, t_norm))
+
+            if self.use_learnable_feat_proj:
+                # Exp D: learnable projection, no L2 normalize
+                s_feat = s_feat.float()           # [B, L_s, C_s]
+                t_feat = t_feat.float().detach()  # [B, L_t, C_t]
+
+                # Channel alignment: Linear(C_t -> C_s)
+                t_proj = self.feat_align_proj(t_feat)  # [B, L_t, C_s]
+
+                # Sequence alignment: take teacher tokens for student's frame range
+                L_s = s_feat.shape[1]
+                L_t = t_proj.shape[1]
+                if L_s < L_t:
+                    # Student processes a causal block (subset of frames)
+                    # Take last L_s tokens from teacher (same frame range)
+                    t_proj = t_proj[:, L_t - L_s:, :]
+                elif L_s > L_t:
+                    # Rare fallback: pool to match
+                    t_proj = F.adaptive_avg_pool1d(
+                        t_proj.transpose(1, 2), L_s).transpose(1, 2)
+
+                losses.append(F.mse_loss(s_feat, t_proj))
+            else:
+                # Original: L2 normalize + adaptive_avg_pool1d
+                # 形状：学生 [B, L_s, C_s]，教师 [B, L_t, C_t]
+                s_norm = F.normalize(s_feat.float(), dim=-1)  # [B, L_s, C_s]
+                t_norm = F.normalize(t_feat.float().detach(), dim=-1)  # [B, L_t, C_t]
+
+                # Step 1: 对齐通道维度 C_t -> C_s
+                if s_norm.shape[-1] != t_norm.shape[-1]:
+                    t_norm = F.adaptive_avg_pool1d(t_norm, s_norm.shape[-1])
+
+                # Step 2: 对齐序列维度 L_t -> L_s
+                if s_norm.shape[1] != t_norm.shape[1]:
+                    t_norm = F.adaptive_avg_pool1d(
+                        t_norm.transpose(1, 2), s_norm.shape[1]
+                    ).transpose(1, 2)
+
+                losses.append(F.mse_loss(s_norm, t_norm))
 
         if not losses:
             return torch.tensor(0.0, device=next(self.generator.parameters()).device)
@@ -247,14 +294,21 @@ class DMD(SelfForcingModel):
         teacher_audio_dir = (pred_real_with_audio - pred_real_no_audio).float()  # [B, F, C, H, W]
         student_audio_dir = (pred_fake_with_audio - pred_fake_no_audio).float()  # [B, F, C, H, W]
 
-        # 展平为 [B, -1]，逐样本计算 cosine similarity
+        # 展平为 [B, -1]，逐样本计算
         B = teacher_audio_dir.shape[0]
         t_flat = teacher_audio_dir.view(B, -1).detach()  # 教师不参与梯度
         s_flat = student_audio_dir.view(B, -1)
 
-        # cosine similarity: [B]，值域 [-1, 1]
-        cos_sim = F.cosine_similarity(s_flat, t_flat, dim=-1)  # [B]
-        cfg_loss = (1.0 - cos_sim).mean()
+        if self.audio_cfg_loss_type == 'mse':
+            # Exp C/D: MSE on L2-normalized directions
+            cfg_loss = F.mse_loss(
+                F.normalize(s_flat, dim=-1),
+                F.normalize(t_flat, dim=-1)
+            )
+        else:
+            # Original: cosine similarity loss
+            cos_sim = F.cosine_similarity(s_flat, t_flat, dim=-1)  # [B]
+            cfg_loss = (1.0 - cos_sim).mean()
         return cfg_loss
 
     def _build_no_audio_dict(self, conditional_dict: dict) -> dict:
@@ -277,6 +331,20 @@ class DMD(SelfForcingModel):
             no_audio_dict['audio_emb'] = torch.zeros_like(
                 no_audio_dict['audio_emb'])
         return no_audio_dict
+
+    def _build_no_text_dict(self, conditional_dict: dict, negative_prompt_embeds: torch.Tensor) -> dict:
+        """构造无真实文本条件的 conditional_dict（用于 dual-CFG pred_no_text 计算）。
+
+        将 prompt_embeds 替换为预计算的 negative_prompt 文本嵌入，
+        其他条件（音频、图像）保持不变。
+
+        Args:
+            conditional_dict: 包含真实文本 + 真实音频的条件字典
+            negative_prompt_embeds: [B, seq_len, dim] negative prompt 文本嵌入
+        """
+        no_text_dict = dict(conditional_dict)
+        no_text_dict['prompt_embeds'] = negative_prompt_embeds
+        return no_text_dict
 
     def _zero_i2v_conditions(self, conditional_dict: dict, zero_clip=True, zero_y=True) -> dict:
         """将条件字典中的 I2V 条件置零。
@@ -366,6 +434,7 @@ class DMD(SelfForcingModel):
         conditional_dict: dict, unconditional_dict: dict,
         normalization: bool = True,
         compute_audio_cfg: bool = False,
+        negative_prompt_embeds: torch.Tensor = None,
     ) -> Tuple[torch.Tensor, dict]:
         """
         Compute the KL grad (eq 7 in https://arxiv.org/abs/2311.18828).
@@ -423,15 +492,50 @@ class DMD(SelfForcingModel):
             timestep=timestep
         )
 
-        _, pred_real_image_uncond = self.real_score(
-            noisy_image_or_video=noisy_image_or_video,
-            conditional_dict=real_uncond_dict,
-            timestep=timestep
-        )
-
-        pred_real_image = pred_real_image_cond + (
-            pred_real_image_cond - pred_real_image_uncond
-        ) * self.real_guidance_scale
+        if self.teacher_dual_cfg:
+            # Exp G: Dual-CFG -- 3 teacher forward passes
+            assert negative_prompt_embeds is not None, \
+                "teacher_dual_cfg requires negative_prompt_embeds"
+            # pred_no_text: negative_prompt + real audio
+            no_text_dict = self._build_no_text_dict(real_cond_dict, negative_prompt_embeds)
+            _, pred_real_no_text = self.real_score(
+                noisy_image_or_video=noisy_image_or_video,
+                conditional_dict=no_text_dict,
+                timestep=timestep
+            )
+            # pred_no_audio: real text + zeroed audio
+            no_audio_dict = self._build_no_audio_dict(real_cond_dict)
+            _, pred_real_no_audio = self.real_score(
+                noisy_image_or_video=noisy_image_or_video,
+                conditional_dict=no_audio_dict,
+                timestep=timestep
+            )
+            pred_real_image = (
+                pred_real_image_cond
+                + self.teacher_text_guidance_scale * (pred_real_image_cond - pred_real_no_text)
+                + self.teacher_audio_guidance_scale * (pred_real_image_cond - pred_real_no_audio)
+            )
+        elif self.teacher_audio_only_cfg:
+            # Exp F: Pure-audio CFG -- teacher unconditional = real text + zeroed audio
+            audio_only_uncond_dict = self._build_no_audio_dict(real_cond_dict)
+            _, pred_real_image_uncond = self.real_score(
+                noisy_image_or_video=noisy_image_or_video,
+                conditional_dict=audio_only_uncond_dict,
+                timestep=timestep
+            )
+            pred_real_image = pred_real_image_cond + (
+                pred_real_image_cond - pred_real_image_uncond
+            ) * self.real_guidance_scale
+        else:
+            # Original: standard CFG with unconditional_dict
+            _, pred_real_image_uncond = self.real_score(
+                noisy_image_or_video=noisy_image_or_video,
+                conditional_dict=real_uncond_dict,
+                timestep=timestep
+            )
+            pred_real_image = pred_real_image_cond + (
+                pred_real_image_cond - pred_real_image_uncond
+            ) * self.real_guidance_scale
 
         # Step 3: Compute the DMD gradient (DMD paper eq. 7).
         grad = (pred_fake_image - pred_real_image)
@@ -512,6 +616,7 @@ class DMD(SelfForcingModel):
         denoised_timestep_from: int = 0,
         denoised_timestep_to: int = 0,
         compute_audio_cfg: bool = False,
+        negative_prompt_embeds: torch.Tensor = None,
     ) -> Tuple[torch.Tensor, dict]:
         """
         Compute the DMD loss (eq 7 in https://arxiv.org/abs/2311.18828).
@@ -563,6 +668,7 @@ class DMD(SelfForcingModel):
                 conditional_dict=conditional_dict,
                 unconditional_dict=unconditional_dict,
                 compute_audio_cfg=compute_audio_cfg,
+                negative_prompt_embeds=negative_prompt_embeds,
             )
 
         if gradient_mask is not None:
@@ -580,7 +686,8 @@ class DMD(SelfForcingModel):
         conditional_dict: dict,
         unconditional_dict: dict,
         clean_latent: torch.Tensor,
-        initial_latent: torch.Tensor = None
+        initial_latent: torch.Tensor = None,
+        negative_prompt_embeds: torch.Tensor = None,
     ) -> Tuple[torch.Tensor, dict]:
         """
         Generate image/videos from noise and compute the DMD loss.
@@ -636,6 +743,7 @@ class DMD(SelfForcingModel):
                 denoised_timestep_from=denoised_timestep_from,
                 denoised_timestep_to=denoised_timestep_to,
                 compute_audio_cfg=compute_audio_cfg,
+                negative_prompt_embeds=negative_prompt_embeds,
             )
 
         total_loss = dmd_loss

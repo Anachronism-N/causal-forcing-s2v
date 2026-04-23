@@ -1,0 +1,18 @@
+generator_ckpt: /apdcephfs/wx_feature/home/cedricnie/Causal-Forcing-a093ca5/outputs/r7_exp4_no_ema/checkpoint_model_000500/model.pt
+real_name: Wan2.1-I2V-14B-720P
+fake_name: Wan2.1-Fun-1.3B-InP
+denoising_step_list:
+- 1000
+- 750
+- 500
+- 250
+warp_denoising_step: true
+num_train_timestep: 1000
+timestep_shift: 5.0
+guidance_scale: 3.0
+model_kwargs:
+  model_name: Wan2.1-Fun-1.3B-InP
+  timestep_shift: 5.0
+num_frame_per_block: 4
+independent_first_frame: true
+i2v: true
