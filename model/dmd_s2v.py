@@ -103,6 +103,11 @@ class DMD(SelfForcingModel):
         self.teacher_text_guidance_scale = getattr(args, 'teacher_text_guidance_scale', 3.0)
         self.teacher_audio_guidance_scale = getattr(args, 'teacher_audio_guidance_scale', 3.0)
 
+        # Exp J: Output-level distillation — MSE(student_x0, teacher_x0)
+        self.output_distill_weight = getattr(args, 'output_distill_weight', 0.0)
+        if self.output_distill_weight > 0:
+            dmd_log(f"[Exp J] Output distillation enabled: weight={self.output_distill_weight}")
+
         # Score models 的 I2V 条件控制模式
         # - None / "full": 完整传递 clip_fea + y（默认，原始行为）
         # - "zero_all": clip_fea 全零 + y 全零（保持 in_dim=36 架构但无 I2V 信息）
@@ -225,11 +230,17 @@ class DMD(SelfForcingModel):
 
             if self.use_learnable_feat_proj:
                 # Exp D: learnable projection, no L2 normalize
-                s_feat = s_feat.float()           # [B, L_s, C_s]
-                t_feat = t_feat.float().detach()  # [B, L_t, C_t]
+                # Run projection in native dtype (bf16) to match Linear weights,
+                # then cast to float32 for MSE loss computation
+                proj_dtype = next(self.feat_align_proj.parameters()).dtype
+                t_feat_proj = t_feat.to(dtype=proj_dtype).detach()  # [B, L_t, C_t]
 
                 # Channel alignment: Linear(C_t -> C_s)
-                t_proj = self.feat_align_proj(t_feat)  # [B, L_t, C_s]
+                t_proj = self.feat_align_proj(t_feat_proj)  # [B, L_t, C_s]
+
+                # Cast to float32 for loss
+                t_proj = t_proj.float()
+                s_feat = s_feat.float()  # [B, L_s, C_s]
 
                 # Sequence alignment: take teacher tokens for student's frame range
                 L_s = s_feat.shape[1]
@@ -575,6 +586,14 @@ class DMD(SelfForcingModel):
             "timestep": timestep.detach()
         }
 
+        # Exp J: store teacher x0 pred + noisy_latent + timestep for output distillation
+        if self.output_distill_weight > 0:
+            kl_log_dict['_output_distill'] = {
+                'teacher_x0': pred_real_image_cond.detach(),
+                'noisy_latent': noisy_image_or_video.detach(),
+                'timestep': timestep.detach(),
+            }
+
         # ===== Audio CFG 附加推理 =====
         # 注意：audio_cfg_loss 要求 fake_score 也具备音频能力才有意义。
         # 当 fake_score 是 Wan-1.3B（无音频）时，有无音频对其输出无影响，
@@ -755,6 +774,24 @@ class DMD(SelfForcingModel):
             dmd_log_dict['audio_feat_align_loss'] = feat_loss.detach()
             if self._diag_counter % self._diag_interval == 0:
                 dmd_log(f"  audio_feat_align_loss={feat_loss.item():.6f} (w={self.audio_feat_align_weight})")
+
+        # ===== Exp J: Output-level distillation loss =====
+        if self.output_distill_weight > 0 and '_output_distill' in dmd_log_dict:
+            od = dmd_log_dict.pop('_output_distill')
+            teacher_x0 = od['teacher_x0']       # [B, F, C, H, W]
+            noisy_latent = od['noisy_latent']    # [B, F, C, H, W]
+            od_timestep = od['timestep']          # [B, F]
+            # Generator forward on the same noisy_latent (with grad)
+            _, student_x0 = self.generator(
+                noisy_image_or_video=noisy_latent,
+                conditional_dict=conditional_dict,
+                timestep=od_timestep
+            )
+            output_distill_loss = F.mse_loss(student_x0.float(), teacher_x0.float())
+            total_loss = total_loss + self.output_distill_weight * output_distill_loss
+            dmd_log_dict['output_distill_loss'] = output_distill_loss.detach()
+            if self._diag_counter % self._diag_interval == 0:
+                dmd_log(f"  output_distill_loss={output_distill_loss.item():.6f} (w={self.output_distill_weight})")
 
         # ===== Audio CFG 方向对齐 loss =====
         if compute_audio_cfg and '_audio_cfg_preds' in dmd_log_dict:

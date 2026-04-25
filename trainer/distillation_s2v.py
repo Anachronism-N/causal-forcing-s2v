@@ -856,6 +856,8 @@ class Trainer:
                         wandb_loss_dict['audio_cfg_loss'] = generator_log_dict['audio_cfg_loss'].mean().item()
                     if 'audio_feat_align_loss' in generator_log_dict:
                         wandb_loss_dict['audio_feat_align_loss'] = generator_log_dict['audio_feat_align_loss'].mean().item()
+                    if 'output_distill_loss' in generator_log_dict:
+                        wandb_loss_dict['output_distill_loss'] = generator_log_dict['output_distill_loss'].mean().item()
 
                 wandb_loss_dict.update(
                     {

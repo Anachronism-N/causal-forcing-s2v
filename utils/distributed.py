@@ -104,38 +104,56 @@ def launch_distributed_job(backend: str = "nccl"):
 
 
 class EMA_FSDP:
+    """EMA tracker that operates directly on FSDP flat_param local shards.
+
+    This avoids summon_full_params entirely, preventing both GPU and CPU OOM
+    when working with large models (14B+) under FSDP cpu_offload.
+
+    Shadow is stored as a list of 1-D float32 tensors on CPU, one per FSDP
+    unit's FlatParameter local shard.  Each rank only stores 1/world_size of
+    the full params.
+    """
+
     def __init__(self, fsdp_module: torch.nn.Module, decay: float = 0.999):
         self.decay = decay
-        self.shadow = {}
+        self.shadow_shards: list[torch.Tensor] = []
         self._init_shadow(fsdp_module)
 
+    # ---- internal helpers ------------------------------------------------
+    @staticmethod
+    def _iter_flat_shards(fsdp_module):
+        """Yield the local shard tensor for every FSDP unit in module."""
+        for sub in FSDP.fsdp_modules(fsdp_module):
+            if hasattr(sub, "_handle") and sub._handle is not None:
+                fp = sub._handle.flat_param
+                # _local_shard is created lazily in init_flat_param_attributes()
+                # during the first forward pass. Before that, flat_param.data
+                # IS the local shard.
+                yield getattr(fp, "_local_shard", fp.data)
+
+    # ---- core API --------------------------------------------------------
     @torch.no_grad()
     def _init_shadow(self, fsdp_module):
-        from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-        with FSDP.summon_full_params(fsdp_module, writeback=False):
-            for n, p in fsdp_module.module.named_parameters():
-                self.shadow[n] = p.detach().clone().float().cpu()
+        for shard in self._iter_flat_shards(fsdp_module):
+            self.shadow_shards.append(shard.detach().clone().float().cpu())
 
     @torch.no_grad()
     def update(self, fsdp_module):
         d = self.decay
-        from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-        with FSDP.summon_full_params(fsdp_module, writeback=False):
-            for n, p in fsdp_module.module.named_parameters():
-                self.shadow[n].mul_(d).add_(p.detach().float().cpu(), alpha=1. - d)
-
-    # Optional helpers ---------------------------------------------------
-    def state_dict(self):
-        return self.shadow            # picklable
-
-    def load_state_dict(self, sd):
-        self.shadow = {k: v.clone() for k, v in sd.items()}
+        for shadow, shard in zip(self.shadow_shards,
+                                  self._iter_flat_shards(fsdp_module)):
+            shadow.mul_(d).add_(shard.detach().float().cpu(), alpha=1.0 - d)
 
     def copy_to(self, fsdp_module):
-        # load EMA weights into an (unwrapped) copy of the generator
-        from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-        with FSDP.summon_full_params(fsdp_module, writeback=True):
-            for n, p in fsdp_module.module.named_parameters():
-                if n in self.shadow:
-                    p.data.copy_(self.shadow[n].to(dtype=p.dtype, device=p.device))
+        """Copy shadow shards into *fsdp_module*'s flat_param local shards."""
+        for shadow, shard in zip(self.shadow_shards,
+                                  self._iter_flat_shards(fsdp_module)):
+            shard.copy_(shadow.to(dtype=shard.dtype, device=shard.device))
+
+    # ---- persistence (checkpoint save / load) ----------------------------
+    def state_dict(self):
+        return {"shadow_shards": self.shadow_shards}
+
+    def load_state_dict(self, sd):
+        self.shadow_shards = [s.clone() for s in sd["shadow_shards"]]
 

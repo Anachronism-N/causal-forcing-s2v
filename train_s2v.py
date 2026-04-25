@@ -66,8 +66,8 @@ def main():
     log(f"lr={config.lr}, lr_critic={getattr(config, 'lr_critic', 'N/A')}")
     log(f"batch_size={config.batch_size}, total_batch_size={config.total_batch_size}")
     log(f"max_iters={getattr(config, 'max_iters', 'N/A')}, log_iters={getattr(config, 'log_iters', 'N/A')}")
-    log(f"distribution_loss={config.distribution_loss}")
-    log(f"denoising_step_list={config.denoising_step_list}")
+    log(f"distribution_loss={getattr(config, 'distribution_loss', 'N/A')}")
+    log(f"denoising_step_list={getattr(config, 'denoising_step_list', 'N/A')}")
     log(f"num_frame_per_block={getattr(config, 'num_frame_per_block', 1)}")
     log(f"image_or_video_shape={config.image_or_video_shape}")
     log(f"audio_feat_align_weight={getattr(config, 'audio_feat_align_weight', 0.0)}")
@@ -77,12 +77,18 @@ def main():
     # 检查关键路径是否存在
     _check_paths(config)
 
-    # 使用 S2V distillation trainer
-    log("importing trainer.distillation_s2v.Trainer")
-    from trainer.distillation_s2v import Trainer
-
-    log("constructing S2V Trainer")
-    trainer = Trainer(config)
+    # 使用 S2V distillation trainer 或 audio pretrain trainer
+    trainer_type = getattr(config, 'trainer_type', 'distillation')
+    if trainer_type == 'audio_pretrain':
+        log("importing trainer.audio_pretrain_s35.AudioPretrainTrainer")
+        from trainer.audio_pretrain_s35 import AudioPretrainTrainer
+        log("constructing AudioPretrainTrainer (Stage 3.5)")
+        trainer = AudioPretrainTrainer(config)
+    else:
+        log("importing trainer.distillation_s2v.Trainer")
+        from trainer.distillation_s2v import Trainer
+        log("constructing S2V Trainer")
+        trainer = Trainer(config)
 
     log("trainer constructed, entering train()")
     trainer.train()

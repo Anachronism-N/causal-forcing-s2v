@@ -31,8 +31,10 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         self.sample_solver = 'unipc'
         self.shift = args.timestep_shift
 
-        self.num_transformer_blocks = 30
+        self.num_transformer_blocks = self.generator.model.num_layers
         self.frame_seq_length = 1560
+        self.num_heads = self.generator.model.num_heads
+        self.head_dim = self.generator.model.dim // self.generator.model.num_heads
 
         self.kv_cache_pos = None
         self.kv_cache_neg = None
@@ -542,13 +544,17 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         initial_latent: Optional[torch.Tensor] = None,
         timestep_idx=0,
         sampling_steps=48,
-        chunksize = 3
+        chunksize = 3,
+        independent_first_frame = False
     ) -> torch.Tensor:
         batch_size, num_frames, num_channels, height, width = noisy_input.shape
         assert num_frames == chunksize
         if initial_latent is not None:
             num_input_frames = initial_latent.shape[1]
-            assert num_input_frames % chunksize == 0
+            if independent_first_frame:
+                assert num_input_frames == 1 or (num_input_frames - 1) % chunksize == 0
+            else:
+                assert num_input_frames % chunksize == 0
             num_output_frames = num_frames + num_input_frames
         else:
             num_output_frames = num_frames
@@ -568,31 +574,27 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             dtype=noisy_input.dtype
         )
 
-        if self.kv_cache_pos is None:
-            self._initialize_kv_cache(
-                batch_size=batch_size,
-                dtype=noisy_input.dtype,
-                device=noisy_input.device,
-                num_output_frames=num_output_frames
-            )
-            self._initialize_crossattn_cache(
-                batch_size=batch_size,
-                dtype=noisy_input.dtype,
-                device=noisy_input.device
-            )
-        else:
-            for block_index in range(self.num_transformer_blocks):
-                self.crossattn_cache_pos[block_index]["is_init"] = False
-                self.crossattn_cache_neg[block_index]["is_init"] = False
-            for block_index in range(len(self.kv_cache_pos)):
-                self.kv_cache_pos[block_index]["global_end_index"] = torch.tensor(
-                    [0], dtype=torch.long, device=noisy_input.device)
-                self.kv_cache_pos[block_index]["local_end_index"] = torch.tensor(
-                    [0], dtype=torch.long, device=noisy_input.device)
-                self.kv_cache_neg[block_index]["global_end_index"] = torch.tensor(
-                    [0], dtype=torch.long, device=noisy_input.device)
-                self.kv_cache_neg[block_index]["local_end_index"] = torch.tensor(
-                    [0], dtype=torch.long, device=noisy_input.device)
+        # Free and re-initialize KV cache for each call to ensure correct size
+        # and avoid holding stale allocations that prevent new ones from fitting.
+        if self.kv_cache_pos is not None:
+            del self.kv_cache_pos, self.kv_cache_neg
+            del self.crossattn_cache_pos, self.crossattn_cache_neg
+            self.kv_cache_pos = None
+            self.kv_cache_neg = None
+            self.crossattn_cache_pos = None
+            self.crossattn_cache_neg = None
+            torch.cuda.empty_cache()
+        self._initialize_kv_cache(
+            batch_size=batch_size,
+            dtype=noisy_input.dtype,
+            device=noisy_input.device,
+            num_output_frames=num_output_frames
+        )
+        self._initialize_crossattn_cache(
+            batch_size=batch_size,
+            dtype=noisy_input.dtype,
+            device=noisy_input.device
+        )
 
         current_start_frame = 0
         cache_start_frame = 0
@@ -600,7 +602,36 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         
 
         if initial_latent is not None:
-            num_input_blocks = num_input_frames // chunksize
+            if independent_first_frame:
+                # Cache frame 0 separately (1 frame, not aligned to chunksize)
+                frame0 = initial_latent[:, 0:1]
+                output[:, 0:1] = frame0
+                self.generator(
+                    noisy_image_or_video=frame0,
+                    conditional_dict=conditional_dict,
+                    timestep=timestep * 0,
+                    kv_cache=self.kv_cache_pos,
+                    crossattn_cache=self.crossattn_cache_pos,
+                    current_start=current_start_frame * self.frame_seq_length,
+                    cache_start=cache_start_frame * self.frame_seq_length
+                )
+                self.generator(
+                    noisy_image_or_video=frame0,
+                    conditional_dict=unconditional_dict,
+                    timestep=timestep * 0,
+                    kv_cache=self.kv_cache_neg,
+                    crossattn_cache=self.crossattn_cache_neg,
+                    current_start=current_start_frame * self.frame_seq_length,
+                    cache_start=cache_start_frame * self.frame_seq_length
+                )
+                current_start_frame += 1
+                cache_start_frame += 1
+                # Cache remaining context blocks (frames after frame 0)
+                remaining_frames = num_input_frames - 1
+                num_input_blocks = remaining_frames // chunksize
+            else:
+                num_input_blocks = num_input_frames // chunksize
+
             for block_index in range(num_input_blocks):
                 current_ref_latents = \
                     initial_latent[:, cache_start_frame:cache_start_frame + chunksize]
@@ -683,14 +714,14 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
 
         for _ in range(self.num_transformer_blocks):
             kv_cache_pos.append({
-                "k": torch.zeros([batch_size, kv_cache_size, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, kv_cache_size, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
                 "local_end_index": torch.tensor([0], dtype=torch.long, device=device)
             })
             kv_cache_neg.append({
-                "k": torch.zeros([batch_size, kv_cache_size, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, kv_cache_size, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
                 "local_end_index": torch.tensor([0], dtype=torch.long, device=device)
             })
@@ -706,13 +737,13 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         crossattn_cache_neg = []
         for _ in range(self.num_transformer_blocks):
             crossattn_cache_pos.append({
-                "k": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "is_init": False
             })
             crossattn_cache_neg.append({
-                "k": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "is_init": False
             })
 

@@ -108,7 +108,6 @@ class Trainer:
             weight_decay=config.weight_decay
         )
 
-        self.generator_ema = EMA_FSDP(self.model.generator, decay=self.config.ema_weight)
         
         # Step 3: Initialize the dataloader
  
@@ -179,6 +178,11 @@ class Trainer:
             self.model.teacher.load_state_dict(
                 state_dict, strict=True
             )
+            self.model.generator_ema.load_state_dict(
+                state_dict, strict=True
+            )
+            del state_dict
+            gc.collect()
 
         #############################################################################################################
         self.max_grad_norm_generator = getattr(config, "max_grad_norm_generator", 10.0)
@@ -197,8 +201,11 @@ class Trainer:
             "generator": generator_state_dict,
         }
         # 如果 EMA 已初始化且达到启用步数，同时保存 EMA 权重
-        if self.generator_ema is not None and self.config.ema_start_step < self.step:
-            state_dict["generator_ema"] = self.generator_ema.state_dict()
+        # copy_to already wrote EMA shards into generator_ema, so we can
+        # use fsdp_state_dict to get full named params for the checkpoint.
+        if self.generator_ema is not None and getattr(self.config, 'ema_start_step', 0) < self.step:
+            state_dict["generator_ema"] = fsdp_state_dict(
+                self.model.generator_ema)
 
         if self.is_main_process:
             os.makedirs(os.path.join(self.output_path,

@@ -1,5 +1,4 @@
 import argparse
-import argparse
 import torch
 import os
 from omegaconf import OmegaConf
@@ -20,7 +19,7 @@ from utils.dataset import TextDataset, TextImagePairDataset
 from utils.wan_wrapper import WanCLIPEncoder
 from utils.misc import set_seed
 
-from demo_utils.memory import gpu, get_cuda_free_memory_gb, DynamicSwapInstaller
+from demo_utils.memory import cpu, gpu, get_cuda_free_memory_gb, DynamicSwapInstaller
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config_path", type=str, help="Path to the config file")
@@ -93,11 +92,10 @@ if args.checkpoint_path:
         pipeline.generator.load_state_dict(fixed, strict=False)
 
 pipeline = pipeline.to(dtype=torch.bfloat16)
-if low_memory:
-    DynamicSwapInstaller.install_model(pipeline.text_encoder, device=gpu)
-else:
-    pipeline.text_encoder.to(device=gpu)
-pipeline.generator.to(device=gpu)
+# For 14B models, keep generator weights on CPU and dynamically swap
+# per-module during forward. This saves ~28GB GPU memory.
+DynamicSwapInstaller.install_model(pipeline.generator, device=gpu)
+DynamicSwapInstaller.install_model(pipeline.text_encoder, device=gpu)
 pipeline.vae.to(device=gpu)
 
 # I2V: 初始化 CLIP 编码器
@@ -141,18 +139,6 @@ if local_rank == 0:
 if dist.is_initialized():
     dist.barrier()
 
-def encode(self, videos: torch.Tensor) -> torch.Tensor:
-    device, dtype = videos[0].device, videos[0].dtype
-    scale = [self.mean.to(device=device, dtype=dtype),
-             1.0 / self.std.to(device=device, dtype=dtype)]
-    output = [
-        self.model.encode(u.unsqueeze(0), scale).float().squeeze(0)
-        for u in videos
-    ]
-
-    output = torch.stack(output, dim=0)
-    return output
-
 
 for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
     idx = batch_data['idx'].item()
@@ -164,7 +150,8 @@ for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
 
     all_video = []
     num_generated_frames = 0  # Number of generated (latent) frames
-    
+    clip_fea = None
+    y_cond = None
     
     if args.i2v:
         # For image-to-video, batch contains image and caption
@@ -173,6 +160,12 @@ for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
         if os.path.exists(output_path):
             print('Video has been generated. Pass!')
             continue
+
+        # Reload VAE/CLIP to GPU for encoding (may have been offloaded in prev iter)
+        pipeline.vae.to(device=gpu)
+        if clip_encoder is not None:
+            clip_encoder._sync_clip_device_dtype(gpu)
+
         # Process the image
         image = batch['image'].squeeze(0).unsqueeze(0).unsqueeze(2).to(device=device, dtype=torch.bfloat16)
 
@@ -234,6 +227,12 @@ for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
             
             # y = concat(mask[4ch], latent[16ch]) = [20, F_lat, lat_h, lat_w]
             y_cond = [torch.concat([msk, img_latent])]  # list of [20, F_lat, H, W]
+
+        # Offload VAE and CLIP to CPU after encoding to free GPU memory for KV cache
+        pipeline.vae.to(cpu)
+        if clip_encoder is not None:
+            clip_encoder._sync_clip_device_dtype(cpu)
+        torch.cuda.empty_cache()
     else:
         # For text-to-video, batch is just the text prompt
         prompt = batch['prompts'][0]
@@ -252,25 +251,38 @@ for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
             [1, args.num_output_frames, 16, 60, 104], device=device, dtype=torch.bfloat16
         )
 
-    # Generate 81 frames
-    video, latents = pipeline.inference(
+    # Generate video (latents only — VAE decode happens after freeing KV cache)
+    latents = pipeline.inference(
         noise=sampled_noise,
         text_prompts=prompts,
-        return_latents=True,
+        return_latents=False,
         initial_latent=initial_latent,
+        return_video=False,
         clip_fea=clip_fea if args.i2v else None,
         y=y_cond if args.i2v else None
     )
+
+    # Free KV cache and reload VAE for decode
+    pipeline.kv_cache_pos = None
+    pipeline.kv_cache_neg = None
+    pipeline.crossattn_cache_pos = None
+    pipeline.crossattn_cache_neg = None
+    torch.cuda.empty_cache()
+    pipeline.vae.to(device=gpu)
+
+    video = pipeline.vae.decode_to_pixel(latents)
+    video = (video * 0.5 + 0.5).clamp(0, 1)
     current_video = rearrange(video, 'b t c h w -> b t h w c').cpu()
     all_video.append(current_video)
     num_generated_frames += latents.shape[1]
 
     # Final output video
-    clean_latent = latents[0].cpu() 
-    video = 255.0 * torch.cat(all_video, dim=1)
+    video = (255.0 * torch.cat(all_video, dim=1)).to(torch.uint8)
 
-    # Clear VAE cache
+    # Clear VAE cache and offload for next iteration
     pipeline.vae.model.clear_cache()
+    pipeline.vae.to(cpu)
+    torch.cuda.empty_cache()
 
     output_path = os.path.join(args.output_folder, f'{prompt[:100]}.mp4')
     write_video(output_path, video[0], fps=16)
