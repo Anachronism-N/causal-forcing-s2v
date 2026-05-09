@@ -1,0 +1,24 @@
+# Stage 3 DMD I2V Inference Config (1+4*5, 21 frames)
+# 少步推理 (4-step)，使用 CausalInferencePipeline
+# 有 denoising_step_list → 自动使用 CausalInferencePipeline (KV Cache 逐块推理)
+generator_ckpt: outputs/stage3_dmd_i2v_1p4x5_fast/checkpoint_model_XXXXXX/model.pt
+denoising_step_list:
+- 1000
+- 750
+- 500
+- 250
+warp_denoising_step: true
+context_noise: 0
+num_train_timestep: 1000
+timestep_shift: 5.0
+guidance_scale: 3.0
+mixed_precision: true
+seed: 42
+negative_prompt: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'
+num_frame_per_block: 4
+independent_first_frame: true
+i2v: true
+causal: true
+model_kwargs:
+  model_name: Wan2.1-Fun-1.3B-InP
+  timestep_shift: 5.0

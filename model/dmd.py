@@ -61,6 +61,26 @@ class DMD(SelfForcingModel):
         if self.exp_perturb_fake_score > 0:
             dmd_log(f"[EXP] fake_score 将在 FSDP 包装后添加 {self.exp_perturb_fake_score} 幅度的随机扰动")
 
+        # Entropy regularization config
+        self.entropy_reg_enabled = getattr(args, 'entropy_reg', False)
+        self.entropy_reg_lambda = getattr(args, 'entropy_reg_lambda', 0.01)
+        self.entropy_reg_sample_q = getattr(args, 'entropy_reg_sample_q', 256)
+        self.entropy_reg_max_kv = getattr(args, 'entropy_reg_max_kv', 4096)
+        if self.entropy_reg_enabled:
+            dmd_log(f"[ENTROPY-REG] Attention entropy regularization enabled, "
+                    f"lambda={self.entropy_reg_lambda}, sample_q={self.entropy_reg_sample_q}, "
+                    f"max_kv={self.entropy_reg_max_kv}")
+
+        # Block Attention Residuals config
+        self.block_attn_res_enabled = getattr(args, 'block_attn_res', False)
+        self.block_attn_res_depth_block_size = getattr(args, 'block_attn_res_depth_block_size', 6)
+        if self.block_attn_res_enabled:
+            self.generator.model.enable_block_attn_res(
+                depth_block_size=self.block_attn_res_depth_block_size
+            )
+            dmd_log(f"[BLOCK-ATTN-RES] Depth-dimension Block Attention Residuals enabled, "
+                    f"depth_block_size={self.block_attn_res_depth_block_size}")
+
         # this will be init later with fsdp-wrapped modules
         self.inference_pipeline: SelfForcingTrainingPipeline = None
 
@@ -369,11 +389,20 @@ class DMD(SelfForcingModel):
             - generator_log_dict: a dictionary containing the intermediate tensors for logging.
         """
         # Step 1: Unroll generator to obtain fake videos
+        # NOTE: entropy_reg_mode must stay enabled until after backward() completes,
+        # because gradient checkpointing recomputes forward during backward.
+        # Disabling before backward would cause a tensor count mismatch.
+        if self.entropy_reg_enabled:
+            self.generator.model.enable_entropy_reg(
+                sample_q=self.entropy_reg_sample_q,
+                max_kv_len=self.entropy_reg_max_kv,
+            )
         pred_image, gradient_mask, denoised_timestep_from, denoised_timestep_to = self._run_generator(
             image_or_video_shape=image_or_video_shape,
             conditional_dict=conditional_dict,
             initial_latent=initial_latent
         )
+        # Do NOT disable entropy_reg here — it must stay enabled through backward()
 
         # Step 2: Compute the DMD loss
         self._diag_counter += 1  # 在 generator_loss 中统一递增诊断计数器
@@ -400,6 +429,22 @@ class DMD(SelfForcingModel):
         if self._diag_counter % self._diag_interval == 0:
             dmd_log(f"  generator_loss={dmd_loss.item():.6f} | pred_image shape={list(pred_image.shape)} | "
                     f"gradient_mask={'None' if gradient_mask is None else list(gradient_mask.shape)}")
+
+        # Step 3: Add entropy regularization loss (if enabled)
+        if self.entropy_reg_enabled:
+            entropy_value = self.generator.model.collect_entropy_losses()
+            if entropy_value is not None:
+                # Negate to maximize entropy: L_entropy = -mean_entropy
+                entropy_loss = -entropy_value
+                total_loss = dmd_loss + self.entropy_reg_lambda * entropy_loss
+                if self._diag_counter % self._diag_interval == 0:
+                    dmd_log(f"  entropy_reg: mean_entropy={entropy_value.item():.4f}, "
+                            f"entropy_loss={entropy_loss.item():.4f}, "
+                            f"lambda={self.entropy_reg_lambda}, "
+                            f"contribution={self.entropy_reg_lambda * entropy_loss.item():.6f}")
+                dmd_log_dict["entropy_reg_loss"] = entropy_loss.detach()
+                dmd_log_dict["entropy_reg_mean"] = entropy_value.detach()
+                return total_loss, dmd_log_dict
 
         return dmd_loss, dmd_log_dict
 

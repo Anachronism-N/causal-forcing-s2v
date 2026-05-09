@@ -24,8 +24,12 @@ class SelfForcingTrainingPipeline:
         if self.denoising_step_list[-1] == 0:
             self.denoising_step_list = self.denoising_step_list[:-1]  # remove the zero timestep for inference
 
-        # Wan specific hyperparameters
-        self.num_transformer_blocks = 30
+        # 从 generator 模型动态获取 num_heads 和 num_layers，兼容 1.3B (12 heads, 30 layers) 和 14B (40 heads, 40 layers)
+        self.num_transformer_blocks = len(self.generator.model.blocks)
+        self.num_heads = self.generator.model.num_heads
+        self.head_dim = self.generator.model.dim // self.generator.model.num_heads
+        # frame_seq_length 取决于分辨率和 patch_size，与模型大小无关
+        # 1560 = 60 * 104 / (2 * 2)，其中 patch_size=(1, 2, 2)
         self.frame_seq_length = 1560
         self.num_frame_per_block = num_frame_per_block
         self.context_noise = context_noise
@@ -242,8 +246,8 @@ class SelfForcingTrainingPipeline:
 
         for _ in range(self.num_transformer_blocks):
             kv_cache1.append({
-                "k": torch.zeros([batch_size, self.kv_cache_size, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, self.kv_cache_size, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
                 "local_end_index": torch.tensor([0], dtype=torch.long, device=device)
             })
@@ -258,8 +262,8 @@ class SelfForcingTrainingPipeline:
 
         for _ in range(self.num_transformer_blocks):
             crossattn_cache.append({
-                "k": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, 512, 12, 128], dtype=dtype, device=device),
+                "k": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "v": torch.zeros([batch_size, 512, self.num_heads, self.head_dim], dtype=dtype, device=device),
                 "is_init": False
             })
         self.crossattn_cache = crossattn_cache

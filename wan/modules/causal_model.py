@@ -1,4 +1,6 @@
 from wan.modules.attention import attention
+from wan.modules.attention_utils import compute_attention_stats_chunked
+from wan.modules.entropy_loss import compute_entropy_loss
 from wan.modules.model import (
     WanRMSNorm,
     rope_apply,
@@ -77,6 +79,10 @@ class CausalWanSelfAttention(nn.Module):
         self.sink_size = sink_size
         self.qk_norm = qk_norm
         self.eps = eps
+
+        # TF-3: adaptive KV cache size override (None = use default local_attn_size)
+        self._adaptive_local_attn_size = None
+        self._base_local_attn_size = local_attn_size
         self.max_attention_size = 32760 if local_attn_size == -1 else local_attn_size * 1560
 
         # layers
@@ -86,6 +92,20 @@ class CausalWanSelfAttention(nn.Module):
         self.o = nn.Linear(dim, dim)
         self.norm_q = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
         self.norm_k = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
+
+        # analysis mode: when enabled, extracts attention stats for diagnostics
+        self.analysis_mode = False
+        self._last_attn_stats = None
+
+        # Entropy regularization: when enabled, computes differentiable entropy loss during training
+        self.entropy_reg_mode = False
+        self._entropy_reg_value = None
+        self._entropy_reg_sample_q = 256
+        self._entropy_reg_max_kv = 4096
+
+        # TF-1: attention residuals hook (None = disabled, no-op)
+        self._attn_res_manager = None
+        self._layer_idx = None
 
     def forward(
         self,
@@ -168,6 +188,25 @@ class CausalWanSelfAttention(nn.Module):
                 roped_query = rope_apply(q, grid_sizes, freqs).type_as(v)
                 roped_key = rope_apply(k, grid_sizes, freqs).type_as(v)
 
+                # analysis mode: compute attention stats for diagnostics
+                if self.analysis_mode:
+                    with torch.no_grad():
+                        frame_seqlen = (grid_sizes[0][1] * grid_sizes[0][2]).int().item()
+                        self._last_attn_stats = compute_attention_stats_chunked(
+                            roped_query.transpose(1, 2),  # [B, H, L, D]
+                            roped_key.transpose(1, 2),
+                            frame_seqlen=frame_seqlen,
+                        )
+
+                # entropy regularization: compute differentiable entropy loss during training
+                if self.entropy_reg_mode and torch.is_grad_enabled():
+                    self._entropy_reg_value = compute_entropy_loss(
+                        roped_query.transpose(1, 2),  # [B, H, L, D]
+                        roped_key.transpose(1, 2),
+                        sample_q=self._entropy_reg_sample_q,
+                        max_kv_len=self._entropy_reg_max_kv,
+                    )
+
                 padded_length = math.ceil(q.shape[1] / 128) * 128 - q.shape[1]
                 padded_roped_query = torch.cat(
                     [roped_query,
@@ -204,10 +243,16 @@ class CausalWanSelfAttention(nn.Module):
 
             current_end = current_start + roped_query.shape[1]
             sink_tokens = self.sink_size * frame_seqlen
+
+            # TF-3: use adaptive cache size if set, otherwise default
+            effective_local_attn = self._adaptive_local_attn_size if self._adaptive_local_attn_size is not None else self.local_attn_size
+            effective_max_attn = (32760 if effective_local_attn == -1
+                                 else effective_local_attn * frame_seqlen)
+
             # If we are using local attention and the current KV cache size is larger than the local attention size, we need to truncate the KV cache
             kv_cache_size = kv_cache["k"].shape[1]
             num_new_tokens = roped_query.shape[1]
-            if self.local_attn_size != -1 and (current_end > kv_cache["global_end_index"].item()) and (
+            if effective_local_attn != -1 and (current_end > kv_cache["global_end_index"].item()) and (
                     num_new_tokens + kv_cache["local_end_index"].item() > kv_cache_size):
                 # Calculate the number of new tokens added in this step
                 # Shift existing cache content left to discard oldest tokens
@@ -232,13 +277,40 @@ class CausalWanSelfAttention(nn.Module):
                 kv_cache["v"][:, local_start_index:local_end_index] = v
             x = attention(
                 roped_query,
-                kv_cache["k"][:, max(0, local_end_index - self.max_attention_size):local_end_index],
-                kv_cache["v"][:, max(0, local_end_index - self.max_attention_size):local_end_index]
+                kv_cache["k"][:, max(0, local_end_index - effective_max_attn):local_end_index],
+                kv_cache["v"][:, max(0, local_end_index - effective_max_attn):local_end_index]
             )
+
+            # analysis mode: compute attention stats without storing full attention map
+            if self.analysis_mode:
+                with torch.no_grad():
+                    k_slice = kv_cache["k"][:, max(0, local_end_index - effective_max_attn):local_end_index]
+                    frame_seqlen = math.prod(grid_sizes[0][1:]).item()
+                    self._last_attn_stats = compute_attention_stats_chunked(
+                        roped_query.transpose(1, 2),  # [B, H, Q, D]
+                        k_slice.transpose(1, 2),      # [B, H, KV, D]
+                        frame_seqlen=frame_seqlen,
+                        query_frame_idx=current_start_frame,
+                    )
+
+            # entropy regularization: compute differentiable entropy loss during training
+            if self.entropy_reg_mode and torch.is_grad_enabled():
+                k_slice = kv_cache["k"][:, max(0, local_end_index - effective_max_attn):local_end_index]
+                self._entropy_reg_value = compute_entropy_loss(
+                    roped_query.transpose(1, 2),  # [B, H, Q, D]
+                    k_slice.transpose(1, 2),      # [B, H, KV, D]
+                    sample_q=self._entropy_reg_sample_q,
+                    max_kv_len=self._entropy_reg_max_kv,
+                )
+
             kv_cache["global_end_index"].fill_(current_end)
             kv_cache["local_end_index"].fill_(local_end_index)
 
         # output
+        # TF-1: replace lazy heads with weighted prior-layer outputs
+        if self._attn_res_manager is not None:
+            x = self._attn_res_manager.apply(self._layer_idx, x)
+            self._attn_res_manager.store(self._layer_idx, x)
         x = x.flatten(2)
         # x.shape is [1, 65520, 1536]
         x = self.o(x)
@@ -481,6 +553,11 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                                     local_attn_size, sink_size, qk_norm, cross_attn_norm, eps)
             for _ in range(num_layers)
         ])
+
+        # Block Attention Residuals (feature-flagged, off by default)
+        self.block_attn_res_enabled = False
+        self.block_attn_res = None
+        self.depth_block_size = 6
 
         # head
         self.head = CausalHead(dim, out_dim, patch_size, eps)
@@ -1098,15 +1175,36 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 return module(*inputs, **kwargs)
             return custom_forward
 
-        for block in self.blocks:
-            if torch.is_grad_enabled() and self.gradient_checkpointing:
-                x = torch.utils.checkpoint.checkpoint(
-                    create_custom_forward(block),
-                    x, **kwargs,
-                    use_reentrant=False,
-                )
-            else:
-                x = block(x, **kwargs)
+        if self.block_attn_res_enabled:
+            # Block AttnRes: intercept at depth-block boundaries
+            block_outputs = []
+            for block_idx, block in enumerate(self.blocks):
+                if torch.is_grad_enabled() and self.gradient_checkpointing:
+                    x = torch.utils.checkpoint.checkpoint(
+                        create_custom_forward(block),
+                        x, **kwargs,
+                        use_reentrant=False,
+                    )
+                else:
+                    x = block(x, **kwargs)
+
+                # At depth-block boundaries, store output and apply AttnRes
+                if (block_idx + 1) % self.depth_block_size == 0:
+                    block_outputs.append(x.clone())
+                    # Apply AttnRes when we have 2+ prior blocks to aggregate over
+                    if len(block_outputs) > 1:
+                        x = self.block_attn_res(block_outputs, x)
+        else:
+            # Standard sequential residual flow (no Block AttnRes)
+            for block in self.blocks:
+                if torch.is_grad_enabled() and self.gradient_checkpointing:
+                    x = torch.utils.checkpoint.checkpoint(
+                        create_custom_forward(block),
+                        x, **kwargs,
+                        use_reentrant=False,
+                    )
+                else:
+                    x = block(x, **kwargs)
 
         if clean_x is not None:
             x = x[:, x.shape[1] // 2:]
@@ -1177,3 +1275,168 @@ class CausalWanModel(ModelMixin, ConfigMixin):
 
         # init output layer
         nn.init.zeros_(self.head.head.weight)
+
+    # ---- Analysis mode methods ----
+
+    def enable_analysis_mode(self):
+        """Enable attention stats extraction on all self-attention layers."""
+        for block in self.blocks:
+            block.self_attn.analysis_mode = True
+            block.self_attn._last_attn_stats = None
+
+    def disable_analysis_mode(self):
+        """Disable attention stats extraction and free cached data."""
+        for block in self.blocks:
+            block.self_attn.analysis_mode = False
+            block.self_attn._last_attn_stats = None
+
+    def collect_attention_stats(self, frame_seqlen=1560, query_frame_idx=0):
+        """
+        Collect attention statistics from all layers after a forward pass.
+        Returns per-layer entropy and temporal stats, then frees cached data.
+
+        Returns:
+            dict with:
+                'entropy': Tensor [num_layers, num_heads]
+                'temporal_stats': list of per-layer temporal attention dicts
+        """
+        entropies = []
+        temporal_stats = []
+        for i, block in enumerate(self.blocks):
+            stats = block.self_attn._last_attn_stats
+            if stats is not None:
+                entropies.append(stats['entropy'])
+                temporal_stats.append({
+                    'per_head_per_frame': stats['temporal_per_head'],
+                    'query_frame_idx': stats.get('query_frame_idx', query_frame_idx),
+                })
+                block.self_attn._last_attn_stats = None
+            else:
+                entropies.append(torch.zeros(self.num_heads))
+                temporal_stats.append(None)
+        return {
+            'entropy': torch.stack(entropies),
+            'temporal_stats': temporal_stats,
+        }
+
+    # ---- Entropy Regularization methods ----
+
+    def enable_entropy_reg(self, sample_q=256, max_kv_len=4096):
+        """
+        Enable differentiable entropy computation on all self-attention layers.
+
+        Args:
+            sample_q: Number of query tokens to randomly sample per layer (0 = all).
+                      Controls memory usage: 256 tokens ≈ ~12 MB per layer.
+            max_kv_len: Maximum KV length to use (truncate from end, 0 = all).
+                       Controls memory usage: 4096 keys keeps score matrix small.
+        """
+        for block in self.blocks:
+            block.self_attn.entropy_reg_mode = True
+            block.self_attn._entropy_reg_value = None
+            block.self_attn._entropy_reg_sample_q = sample_q
+            block.self_attn._entropy_reg_max_kv = max_kv_len
+
+    def disable_entropy_reg(self):
+        """Disable entropy computation and free cached values."""
+        for block in self.blocks:
+            block.self_attn.entropy_reg_mode = False
+            block.self_attn._entropy_reg_value = None
+
+    def collect_entropy_losses(self):
+        """
+        Collect mean entropy from all layers after a forward pass.
+        Returns the mean entropy (scalar, with gradients), then clears cached values.
+
+        Returns:
+            mean_entropy: scalar tensor — average attention entropy across all
+                          layers and heads. To use as a loss, negate it:
+                          loss = -mean_entropy (to maximize entropy).
+        """
+        entropies = []
+        for block in self.blocks:
+            if block.self_attn._entropy_reg_value is not None:
+                entropies.append(block.self_attn._entropy_reg_value)
+                block.self_attn._entropy_reg_value = None
+        if len(entropies) == 0:
+            return None
+        return torch.stack(entropies).mean()
+
+    # ---- TF-1: Attention Residuals methods ----
+
+    def enable_attn_residuals(self, manager):
+        """
+        Enable Attention Residuals for identified lazy heads.
+
+        Args:
+            manager: AttentionResidualManager instance
+        """
+        for i, block in enumerate(self.blocks):
+            block.self_attn._attn_res_manager = manager
+            block.self_attn._layer_idx = i
+
+    def disable_attn_residuals(self):
+        """Disable Attention Residuals and clean up."""
+        for block in self.blocks:
+            block.self_attn._attn_res_manager = None
+            block.self_attn._layer_idx = None
+
+    # ---- Block Attention Residuals methods ----
+
+    def enable_block_attn_res(self, depth_block_size=6):
+        """
+        Enable Depth-dimension Block Attention Residuals.
+
+        Creates and registers a BlockAttentionResidual module on this model.
+        Must be called before FSDP wrapping.
+
+        Args:
+            depth_block_size: Number of CausalWanAttentionBlock layers per depth block.
+                             Default 6 (30 layers / 5 depth blocks).
+        """
+        from wan.modules.block_attn_res import BlockAttentionResidual
+        self.block_attn_res_enabled = True
+        self.depth_block_size = depth_block_size
+        num_depth_blocks = len(self.blocks) // depth_block_size
+        assert len(self.blocks) % depth_block_size == 0, \
+            f"num_layers={len(self.blocks)} must be divisible by depth_block_size={depth_block_size}"
+        self.block_attn_res = BlockAttentionResidual(
+            dim=self.dim,
+            num_depth_blocks=num_depth_blocks,
+            eps=self.eps
+        )
+
+    def disable_block_attn_res(self):
+        """Disable Block Attention Residuals and free module."""
+        self.block_attn_res_enabled = False
+        self.block_attn_res = None
+
+    # ---- TF-3: Layer-Adaptive KV Cache methods ----
+
+    def configure_adaptive_kv_cache(self, entropy_profile,
+                                    full_cache_threshold=6.5,
+                                    reduced_frames=8):
+        """
+        Configure per-layer KV cache sizes based on entropy diagnostics.
+
+        Low-entropy layers (collapsed attention) get smaller cache windows
+        since most KV entries are ignored anyway. High-entropy layers keep
+        full cache for diverse attention patterns.
+
+        Args:
+            entropy_profile: list of per-layer avg entropy values (len = num_layers)
+            full_cache_threshold: layers with entropy >= this keep full cache
+            reduced_frames: number of frames for low-entropy layers' cache
+        """
+        assert len(entropy_profile) == len(self.blocks), \
+            f"entropy_profile length {len(entropy_profile)} != num_layers {len(self.blocks)}"
+        for i, block in enumerate(self.blocks):
+            if entropy_profile[i] < full_cache_threshold:
+                block.self_attn._adaptive_local_attn_size = reduced_frames
+            else:
+                block.self_attn._adaptive_local_attn_size = None
+
+    def reset_adaptive_kv_cache(self):
+        """Reset all layers to use default (uniform) KV cache size."""
+        for block in self.blocks:
+            block.self_attn._adaptive_local_attn_size = None

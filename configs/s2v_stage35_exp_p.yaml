@@ -1,0 +1,104 @@
+# Exp P: Stage 3.5 音频+基座两阶段渐进训练
+# Phase 1 (0 ~ unfreeze_base_step): 仅训练 audio_proj + audio_cross_attn + norm_x
+# Phase 2 (unfreeze_base_step ~ max_iters): 解冻基座，差分学习率 + cosine decay
+# 无 teacher/critic，直接 flow matching denoising loss
+
+trainer_type: audio_finetune
+
+# Stage 3 checkpoint
+generator_ckpt: /apdcephfs/wx_feature/home/cedricnie/Causal-Forcing-a093ca5/outputs/r7_exp4_no_ema/checkpoint_model_000500/model.pt
+generator_grad:
+  model: true
+
+# InfiniteTalk 权重：用于初始化 audio_proj
+infinitetalk_weight: wan_models/InfiniteTalk/single/infinitetalk.safetensors
+
+# CLIP 模型路径
+real_model_dir: wan_models/Wan2.1-I2V-14B-480P
+
+# FSDP 配置
+generator_fsdp_wrap_strategy: size
+text_encoder_fsdp_wrap_strategy: size
+
+# ========================
+# 两阶段训练超参
+# ========================
+
+# Phase 1: 音频模块预热 (step 0 ~ 5000)
+audio_lr: 1.0e-04           # Phase 1 音频模块学习率（较高，快速收敛）
+
+# Phase 2: 全模型微调 (step 5000 ~ 50000)
+unfreeze_base_step: 5000    # Phase 2 开始步数
+audio_lr_phase2: 1.0e-05    # Phase 2 音频模块学习率（降低，防止过拟合）
+base_lr: 2.0e-06            # Phase 2 基座模型学习率（低，防止灾难性遗忘）
+warmup_steps: 1000          # Phase 2 线性 warmup 步数
+lr_scheduler: cosine        # LR 衰减策略：cosine decay
+min_lr_ratio: 0.1           # cosine decay 最小 LR 比例
+
+# ========================
+# 通用训练配置
+# ========================
+num_train_timestep: 1000
+timestep_shift: 5.0
+denoising_loss_type: flow
+mixed_precision: true
+seed: 42
+sharding_strategy: hybrid_full
+beta1: 0.9
+beta2: 0.999
+weight_decay: 0.01
+
+batch_size: 1
+total_batch_size: 8
+gradient_accumulation_steps: 1
+log_iters: 500
+max_iters: 50000
+gradient_checkpointing: true
+num_frame_per_block: 4
+
+# I2V 特有配置
+i2v: true
+causal: true
+independent_first_frame: true
+model_kwargs:
+  model_name: Wan2.1-Fun-1.3B-InP
+  timestep_shift: 5.0
+  model_init_kwargs:
+    model_type: i2v
+    patch_size: [1, 2, 2]
+    text_len: 512
+    in_dim: 36
+    dim: 1536
+    ffn_dim: 8960
+    freq_dim: 256
+    text_dim: 4096
+    out_dim: 16
+    num_heads: 12
+    num_layers: 30
+    qk_norm: true
+    cross_attn_norm: true
+    eps: 1.0e-6
+    use_audio: true
+    audio_hidden_size: 32
+
+# 音频配置
+use_audio: true
+audio_hidden_size: 32
+wav2vec_path: wan_models/chinese-wav2vec2-base
+audio_encoder_type: chinese-wav2vec2
+
+# 视频参数
+negative_prompt: "blurry, out of focus, overexposed, underexposed, low contrast, excessive noise, poor lighting, flickering, motion blur, distorted proportions, unnatural skin tones, artifacts, inconsistent perspective, cartoonish rendering, uncanny valley effect, mismatched lip sync, jittery movement, unnatural transitions, flat lighting, stylized filters, or AI artifacts."
+guidance_scale: 3.0
+fps: 16
+target_h: 480
+target_w: 832
+image_or_video_shape:
+- 1
+- 21
+- 16
+- 60
+- 104
+
+# 数据路径
+data_path: /apdcephfs/wx_feature/home/cedricnie/data/s2v_unified/metadata.jsonl

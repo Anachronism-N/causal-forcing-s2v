@@ -8,6 +8,7 @@ from diffusers.models.modeling_utils import ModelMixin
 from einops import repeat
 
 from .attention import flash_attention
+from .attention_utils import compute_attention_stats_chunked
 
 __all__ = ['WanModel']
 
@@ -124,6 +125,14 @@ class WanSelfAttention(nn.Module):
         self.norm_q = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
         self.norm_k = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
 
+        # analysis mode: when enabled, extracts attention stats for diagnostics
+        self.analysis_mode = False
+        self._last_attn_stats = None
+
+        # TF-1: attention residuals hook (None = disabled, no-op)
+        self._attn_res_manager = None
+        self._layer_idx = None
+
     def forward(self, x, seq_lens, grid_sizes, freqs):
         r"""
         Args:
@@ -143,12 +152,30 @@ class WanSelfAttention(nn.Module):
 
         q, k, v = qkv_fn(x)
 
+        roped_q = rope_apply(q, grid_sizes, freqs)
+        roped_k = rope_apply(k, grid_sizes, freqs)
+
+        # analysis mode: compute attention stats without storing full attention map
+        if self.analysis_mode:
+            with torch.no_grad():
+                frame_seqlen = (grid_sizes[0][1] * grid_sizes[0][2]).int().item()
+                self._last_attn_stats = compute_attention_stats_chunked(
+                    roped_q.transpose(1, 2),  # [B, H, L, D]
+                    roped_k.transpose(1, 2),
+                    frame_seqlen=frame_seqlen,
+                )
+
         x = flash_attention(
-            q=rope_apply(q, grid_sizes, freqs),
-            k=rope_apply(k, grid_sizes, freqs),
+            q=roped_q,
+            k=roped_k,
             v=v,
             k_lens=seq_lens,
             window_size=self.window_size)
+
+        # TF-1: replace lazy heads with weighted prior-layer outputs
+        if self._attn_res_manager is not None:
+            x = self._attn_res_manager.apply(self._layer_idx, x)
+            self._attn_res_manager.store(self._layer_idx, x)
 
         # output
         x = x.flatten(2)
@@ -941,3 +968,65 @@ class WanModel(ModelMixin, ConfigMixin):
 
         # init output layer
         nn.init.zeros_(self.head.head.weight)
+
+    # ---- Analysis mode methods ----
+
+    def enable_analysis_mode(self):
+        """Enable attention stats extraction on all self-attention layers."""
+        for block in self.blocks:
+            block.self_attn.analysis_mode = True
+            block.self_attn._last_attn_stats = None
+
+    def disable_analysis_mode(self):
+        """Disable attention stats extraction and free cached data."""
+        for block in self.blocks:
+            block.self_attn.analysis_mode = False
+            block.self_attn._last_attn_stats = None
+
+    def collect_attention_stats(self):
+        """
+        Collect attention statistics from all layers after a forward pass.
+        Returns per-layer entropy and temporal stats, then frees cached data.
+
+        Returns:
+            dict with:
+                'entropy': Tensor [num_layers, num_heads]
+                'temporal_stats': list of per-layer temporal attention dicts
+        """
+        entropies = []
+        temporal_stats = []
+        for i, block in enumerate(self.blocks):
+            stats = block.self_attn._last_attn_stats
+            if stats is not None:
+                entropies.append(stats['entropy'])
+                temporal_stats.append({
+                    'per_head_per_frame': stats['temporal_per_head'],
+                    'query_frame_idx': stats.get('query_frame_idx', 0),
+                })
+                block.self_attn._last_attn_stats = None
+            else:
+                entropies.append(torch.zeros(self.num_heads))
+                temporal_stats.append(None)
+        return {
+            'entropy': torch.stack(entropies),
+            'temporal_stats': temporal_stats,
+        }
+
+    # ---- TF-1: Attention Residuals methods ----
+
+    def enable_attn_residuals(self, manager):
+        """
+        Enable Attention Residuals for identified lazy heads.
+
+        Args:
+            manager: AttentionResidualManager instance
+        """
+        for i, block in enumerate(self.blocks):
+            block.self_attn._attn_res_manager = manager
+            block.self_attn._layer_idx = i
+
+    def disable_attn_residuals(self):
+        """Disable Attention Residuals and clean up."""
+        for block in self.blocks:
+            block.self_attn._attn_res_manager = None
+            block.self_attn._layer_idx = None

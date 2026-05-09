@@ -63,7 +63,7 @@ def main():
     log(f"infinitetalk_weight={getattr(config, 'infinitetalk_weight', 'N/A')}")
     log(f"wav2vec_path={getattr(config, 'wav2vec_path', 'N/A')}")
     log(f"data_path={getattr(config, 'data_path', 'N/A')}")
-    log(f"lr={config.lr}, lr_critic={getattr(config, 'lr_critic', 'N/A')}")
+    log(f"lr={getattr(config, 'lr', 'N/A')}, lr_critic={getattr(config, 'lr_critic', 'N/A')}, audio_lr={getattr(config, 'audio_lr', 'N/A')}, base_lr={getattr(config, 'base_lr', 'N/A')}")
     log(f"batch_size={config.batch_size}, total_batch_size={config.total_batch_size}")
     log(f"max_iters={getattr(config, 'max_iters', 'N/A')}, log_iters={getattr(config, 'log_iters', 'N/A')}")
     log(f"distribution_loss={getattr(config, 'distribution_loss', 'N/A')}")
@@ -84,6 +84,11 @@ def main():
         from trainer.audio_pretrain_s35 import AudioPretrainTrainer
         log("constructing AudioPretrainTrainer (Stage 3.5)")
         trainer = AudioPretrainTrainer(config)
+    elif trainer_type == 'audio_finetune':
+        log("importing trainer.audio_finetune_s35.AudioFinetuneTrainer")
+        from trainer.audio_finetune_s35 import AudioFinetuneTrainer
+        log("constructing AudioFinetuneTrainer (Stage 3.5 two-phase)")
+        trainer = AudioFinetuneTrainer(config)
     else:
         log("importing trainer.distillation_s2v.Trainer")
         from trainer.distillation_s2v import Trainer

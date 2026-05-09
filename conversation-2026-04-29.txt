@@ -1,0 +1,382 @@
+
+════════════════════════════════════════════════════════════════ Conversation compacted · ctrl+o for history ════════════════════════════════════════════════════════════════
+
+> /compact 
+  ⎿ Compacted
+
+ The conversation summary indicates that we need to fix the output assembly issue in the rolling forcing inference pipeline. Let me first read the current state of the
+ inference file to understand exactly what needs to be fixed.
+ The key problem:
+ 1. `output` has `num_output_frames = 21` frames (indices 0-20)
+ ... 4 more lines (press Ctrl+O to expand)
+
+● I'll continue from where we left off — fixing the output assembly issue in the rolling forcing inference pipeline. This is the remaining critical bug causing the
+  last-frame color inversion. Let me read the current state of the file.
+
+● Read(rolling_forcing_long/pipeline/rolling_forcing_inference.py)
+  ⎿ [Old tool result content cleared by microcompact]
+
+● Read(rolling_forcing_long/pipeline/rolling_forcing_training.py)
+  ⎿ [Old tool result content cleared by microcompact]
+
+ Now I need to carefully analyze the output assembly issue by comparing training and inference.
+ **Training (`rolling_forcing_training.py`):**
+ - `noise.shape = [B, num_frames, C, H, W]` where `num_frames = 20` (for i2v, from `_run_generator` in `model/base.py` which does `noise_shape[1] = image_or_video_shape[1]
+ - 1 = 21 - 1 = 20`)
+ ... 52 more lines (press Ctrl+O to expand)
+
+● Now let me create a task to track this fix.
+
+● TaskCreate
+  ⎿ Task #45 created successfully: Fix output assembly in rolling forcing inference (last-frame artifact)
+
+● TaskUpdate
+  ⎿ Updated task #45 status
+
+ Let me analyze the problem carefully by comparing training and inference.
+ **Training** (`rolling_forcing_training.py`):
+ - `noise.shape = [B, num_frames, C, H, W]` where `num_frames = 20` (for I2V, noise has `image_or_video_shape[1] - 1 = 21 - 1 = 20` frames)
+ ... 21 more lines (press Ctrl+O to expand)
+
+● Now I can see the problem clearly. Let me trace through the math:
+
+  Current inference (buggy):
+  - noise.shape = [B, 20, C, H, W] (num_frames=20)
+  - initial_latent.shape = [B, 1, C, H, W] (num_input_frames=1)
+  - num_output_frames = 21
+  - output = zeros([B, 21, ...]), noisy_cache = zeros([B, 21, ...])
+  - output[:, :1] = initial_latent → frame 0 = initial_latent
+  - Rolling loop writes output[:, 0:4], output[:, 0:8], ..., output[:, 0:20] → overwrites frame 0, never writes frame 20 → frame 20 stays as zeros → VAE decodes garbage → 
+  last-frame color inversion
+
+  Training reference:
+  - Same shapes, but output is used for gradient loss only (frame 20 doesn't matter)
+  - No initial_latent stored in output — it's only passed via conditional_dict
+
+  Fix: Use num_frames-sized buffers (20 frames) for output and noisy_cache. After the loop, prepend initial_latent to get the full 21-frame output for VAE decode.
+
+● MultiEdit(rolling_forcing_long/pipeline/rolling_forcing_inference.py)
+  ⎿ [Old tool result content cleared by microcompact]
+
+● Now let me verify the final state of the file to make sure everything is consistent.
+
+● Read(rolling_forcing_long/pipeline/rolling_forcing_inference.py)
+  ⎿ [Old tool result content cleared by microcompact]
+
+● TaskUpdate
+  ⎿ Updated task #45 status
+
+● The fix is complete. Here's a summary of the output assembly fix and all fixes applied across sessions:
+
+  Output Assembly Fix (just applied)
+
+  Problem: output and noisy_cache were sized [B, 21, ...] (num_output_frames), but the rolling loop writes frames 0:20 (indices 0-19). This meant:
+  1. Frame 0 (initial_latent) was overwritten by the first denoising window
+  2. Frame 20 (last frame) was never written — stayed as zeros → VAE decoded to garbage → last-frame color inversion
+
+  Fix:
+  - output and noisy_cache now use num_frames (20) instead of num_output_frames (21) — matching noise shape exactly
+  - initial_latent is no longer stored in output during the loop
+  - After the loop, initial_latent is prepended via torch.cat([initial_latent, output], dim=1) before VAE decode
+
+  This aligns with training where output has num_output_frames slots but the rolling loop only writes to num_frames worth of generated content.
+
+  Full Fix Summary (all sessions)
+
+  ┌─────────────────────────┬─────────────────────────────────────────────────────────┐
+  │           Fix           │                          Issue                          │
+  ├─────────────────────────┼─────────────────────────────────────────────────────────┤
+  │ y construction rewrite  │ Matched training's full F_pixel-frame VAE + Wan2.1 mask │
+  ├─────────────────────────┼─────────────────────────────────────────────────────────┤
+  │ Removed KV pre-caching  │ Training starts with empty KV cache                     │
+  ├─────────────────────────┼─────────────────────────────────────────────────────────┤
+  │ Trailing-zero stripping │ Match training's denoising_step_list processing         │
+  ├─────────────────────────┼─────────────────────────────────────────────────────────┤
+  │ Output assembly         │ Prevent frame 0 overwrite + frame 20 zeros              │
+  └─────────────────────────┴─────────────────────────────────────────────────────────┘
+
+  You can re-run inference to test:
+  cd /mnt/wx_feature/home/cedricnie/develop/causal-forcing-it2v/rolling_forcing_long
+  python inference.py
+
+> (longlive) [root@TENCENT64 causal-forcing-it2v]# cd /mnt/wx_feature/home/cedricnie/develop/causal-forcing-it2v/rolling_forcing_long 
+  python inference.py 
+
+  Traceback (most recent call last): 
+  File "/mnt/wx_feature/home/cedricnie/develop/causal-forcing-it2v/rolling_forcing_long/inference.py", line 54, in <module> 
+  config = OmegaConf.load(args.config_path) 
+  File "/apdcephfs/wx_feature/home/cedricnie/miniconda3/envs/longlive/lib/python3.10/site-packages/omegaconf/omegaconf.py", line 194, in load 
+  raise TypeError("Unexpected file type") 
+  TypeError: Unexpected file type 
+
+ Let me check the inference.py file to see how it's loading the config.
+
+● Read(rolling_forcing_long/inference.py)
+  ⎿ [Old tool result content cleared by microcompact]
+
+● The issue is that args.config_path is None — you need to pass the --config_path argument. The previous inference command had these arguments. Let me check what command you
+   used before.
+
+  The correct command should be:
+
+  cd /mnt/wx_feature/home/cedricnie/develop/causal-forcing-it2v/rolling_forcing_long
+
+  python inference.py \
+    --config_path configs/rolling_forcing_dmd_i2v_local.yaml \
+    --checkpoint_path /apdcephfs/wx_feature/home/cedricnie/Causal-Forcing/long_video/outputs/rolling_forcing_dmd_i2v/checkpoint_model_000400/model.pt \
+    --data_path /apdcephfs/wx_feature/home/cedricnie/develop/causal-forcing-it2v/test_model_perf \
+    --output_folder outputs/rolling_forcing_i2v_test \
+    --i2v \
+    --save_with_index \
+    --num_output_frames 21
+
+  The TypeError: Unexpected file type from OmegaConf means args.config_path was None (no --config_path flag was passed).
+
+> 我们进行的是长时间外推的训练,检验效果时为什么还是只生成21帧? 
+
+ The user is asking a great question: "We're doing long-time extrapolation training, why are we still only generating 21 frames when testing?"
+ They're right - the whole point of Stage 3.5 "Streaming Long-Time Extrapolation Training" is to generate longer videos. The inference should generate more than 21 frames
+ to actually test the long-time extrapolation capability.
+ Let me think about how the rolling forcing inference works for longer videos:
+ ... 30 more lines (press Ctrl+O to expand)
+
+● 你说得对。Rolling Forcing DMD 的长时间外推推理应该生成更多帧，而不是仅 21 帧。--num_output_frames 21 只是训练时的单 chunk 长度。
+
+  推理时只需增大 --num_output_frames 即可，rolling forcing 的 KV cache + 滑动窗口机制天然支持长序列生成。约束条件是 (num_output_frames - 1) % num_frame_per_block == 0，即
+  (N-1) % 4 == 0。
+
+  合理的取值：
+  - 81 帧 → 321 pixel frames ≈ 20s @16fps
+  - 121 帧 → 481 pixel frames ≈ 30s @16fps
+
+  但有一个潜在问题：当前 y 条件的构造对整个 num_output_frames 长度做 VAE encode，81 帧需要 encode 一个 [3, 321, 480, 832] 的视频，内存开销较大。实际上 y
+  只有第一帧有参考图，后续帧全是零，可以优化。让我检查并修复这一点。
+
+● TaskCreate
+  ⎿ Task #46 created successfully: Optimize y construction for long-sequence inference
+
+● TaskUpdate
+  ⎿ Updated task #46 status
+
+● 让我看看训练端在长序列时如何处理 y：
+
+● Read(rolling_forcing_long/model/base.py)
+  ⎿ Read 171 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/model/base.py)
+  ⎿ Read 61 lines (ctrl+o to expand)
+
+● 现在让我检查训练配置中 image_or_video_shape 和 num_training_frames 是什么：
+
+● Read(rolling_forcing_long/configs/rolling_forcing_dmd_i2v_local.yaml)
+  ⎿ Read 63 lines (ctrl+o to expand)
+
+ I see. The training config has `num_training_frames: 21` and `image_or_video_shape: [1, 21, 16, 60, 104]`. So even the training is only generating 21 frames (with the
+ rolling forcing window). The `min_num_training_frames` is also 21.
+ Looking at the training code in `_run_generator()`:
+ - `min_num_frames = 20` (because `independent_first_frame: true`)
+ ... 7 more lines (press Ctrl+O to expand)
+
+● 现在我理解了。训练配置 num_training_frames: 21 意味着训练时只生成 20 帧 + 1 帧 initial_latent = 21 帧。但 rolling forcing 的 KV cache +
+  滑动窗口机制支持推理时外推到更长序列。
+
+  关键问题是：推理时 y 的长度需要和模型实际处理的长度匹配吗？ 让我检查 y 是怎么被模型消费的。
+
+● Search(pattern: "y_list|conditional_dict\["y"\]|y\[.*\].*:.*\]", path: "rolling_forcing_long/wan/modules")
+  ⎿ Found 0 matches 
+
+● Search(pattern: "y\b.*slice|y\[:.*\]|y_slice", path: "rolling_forcing_long/wan")
+  ⎿ Found 9 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/wan/modules/causal_model.py)
+  ⎿ Read 41 lines (ctrl+o to expand)
+
+● 关键发现。y 切片逻辑（第 846-865 行）已经支持长序列推理：
+  - y 按 current_frame_idx 切片
+  - 如果 y 帧数不够（越界），自动用零填充
+
+  这意味着 y 不需要和推理的总帧数一样长。即使 y 只有 21 帧，推理更多帧时超过 21 帧的部分会被自动补零。这符合语义（只有第 1 帧有参考图 mask=1，其余帧 mask=0 且 latent=0）。
+
+  所以 y 构造可以保持为 num_output_frames=21（训练时的长度），即便推理帧数更多也没问题。让我修改推理代码，让 y 固定用 21 帧构造：
+
+● Edit(rolling_forcing_long/pipeline/rolling_forcing_inference.py)
+  ⎿ rolling_forcing_long/pipeline/rolling_forcing_inference.py with 5 additions and 2 removals
+
+    1                lat_h, lat_w = height, width
+    2 -              num_latent_frames = num_output_frames  # same as config image_or_video_shape[1]
+    3 -              F_pixel = (num_latent_frames - 1) * 4 + 1  # pixel frame count
+    2 +              # y is always constructed at training length (21 frames).
+    3 +              # The model's y-slicing logic (causal_model.py:846-865) handles
+    4 +              # longer sequences by zero-padding when y runs out of frames.
+    5 +              num_latent_frames = 21  # fixed to training config image_or_video_shape[1]
+    6 +              F_pixel = (num_latent_frames - 1) * 4 + 1  # pixel frame count = 81
+
+● TaskUpdate
+  ⎿ Updated task #46 status
+
+● 现在推理可以正常外推到长序列。正确的推理命令：
+
+  cd /mnt/wx_feature/home/cedricnie/develop/causal-forcing-it2v/rolling_forcing_long
+
+  python inference.py \
+    --config_path configs/rolling_forcing_dmd_i2v_local.yaml \
+    --checkpoint_path /apdcephfs/wx_feature/home/cedricnie/Causal-Forcing/long_video/outputs/rolling_forcing_dmd_i2v/checkpoint_model_000400/model.pt \
+    --data_path /apdcephfs/wx_feature/home/cedricnie/develop/causal-forcing-it2v/test_model_perf \
+    --output_folder outputs/rolling_forcing_i2v_long_test \
+    --i2v \
+    --save_with_index \
+    --num_output_frames 81
+
+  说明：
+  - --num_output_frames 81：生成 81 个 latent frames = 321 pixel frames ≈ 20s @16fps
+  - 约束：(num_output_frames - 1) % 4 == 0（即 (N-1) 必须是 num_frame_per_block=4 的倍数）
+  - 其他合法值：41（161 pixel frames ≈ 10s）、61（241 pixel frames ≈ 15s）、101（401 pixel frames ≈ 25s）
+
+  y 条件固定在 21 帧（训练长度），模型内部的 y-slice 逻辑在超出 21 帧后自动补零，这符合 I2V 语义（只有第一帧有参考图条件）。
+
+> 当前700步时推理5s视频,发现镜头抖动十分严重,画面和人物质量都比原始阶段3的要差,这是为什么? 
+
+ The user is saying that at 700 steps of rolling forcing DMD training, when they inference a 5s video, they see severe camera shake and worse image/person quality compared
+ to the original Stage 3 model. Let me analyze the potential causes.
+ Key context:
+ - Stage 3 checkpoint: `/apdcephfs/wx_feature/home/cedricnie/Causal-Forcing-a093ca5/outputs/r7_exp4_no_ema/checkpoint_model_000500/model.pt`
+ ... 44 more lines (press Ctrl+O to expand)
+
+● 这是一个重要的问题。让我深入分析训练和推理中的潜在问题。
+
+● Read(rolling_forcing_long/model/base.py)
+  ⎿ Read 50 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/pipeline/rolling_forcing_training.py)
+  ⎿ Read 101 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/trainer/distillation.py)
+  ⎿ Read 101 lines (ctrl+o to expand)
+
+● Now let me check the key issue — during training, num_training_frames: 21 and self.i2v = False in the training pipeline:
+
+● Read(rolling_forcing_long/pipeline/rolling_forcing_training.py)
+  ⎿ Read 41 lines (ctrl+o to expand)
+
+● Search(pattern: "self\.i2v|i2v", path: "rolling_forcing_long/wan/modules/causal_model.py")
+  ⎿ Found 8 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/wan/modules/causal_model.py)
+  ⎿ Read 41 lines (ctrl+o to expand)
+
+● Now let me check the _forward_inference to understand how the inference path works with KV cache:
+
+● Read(rolling_forcing_long/wan/modules/causal_model.py)
+  ⎿ Read 81 lines (ctrl+o to expand)
+
+● Now let me look at how the rolling forcing inference uses current_start — this is key for understanding whether the inference pipeline properly aligns with training:
+
+● Search(pattern: "def forward|current_start|_forward_inference|_forward_training", path: "rolling_forcing_long/utils/wan_wrapper.py")
+  ⎿ Found 5 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/utils/wan_wrapper.py)
+  ⎿ Read 71 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/utils/wan_wrapper.py)
+  ⎿ Read 45 lines (ctrl+o to expand)
+
+● 现在让我看关键的问题 — 推理的 _convert_flow_pred_to_x0：
+
+● Search(pattern: "_convert_flow_pred_to_x0", path: "rolling_forcing_long/utils/wan_wrapper.py")
+  ⎿ Found 2 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/utils/wan_wrapper.py)
+  ⎿ Read 51 lines (ctrl+o to expand)
+
+● 现在让我检查关键的不一致 — 训练时 rolling_forcing_training.py 中 self.i2v = False 但 WanDiffusionWrapper.forward 根据模型类型 self.model.model_type 来传递 y 和 clip_fea：
+
+● Search(pattern: "uniform_timestep|self\.model_name|model_type", path: "rolling_forcing_long/utils/wan_wrapper.py")
+  ⎿ Found 5 lines (ctrl+o to expand)
+
+● Read(rolling_forcing_long/utils/wan_wrapper.py)
+  ⎿ Read 51 lines (ctrl+o to expand)
+
+● 好的，现在我理清了所有关键信息。让我给你分析质量下降和镜头抖动严重的原因：
+
+  ---
+  分析：700 步 Rolling Forcing DMD 推理质量差的原因
+
+  核心问题：训练配置 num_training_frames: 21 — 训练并未进行长时间外推
+
+  看 rolling_forcing_dmd_i2v_local.yaml：
+
+  num_training_frames: 21
+  min_num_training_frames: 21
+
+  训练时 _run_generator (base.py:208-209) 中：
+  min_num_frames = 20  # (independent_first_frame=True)
+  max_num_frames = self.num_training_frames - 1 = 20
+
+  min_num_frames == max_num_frames == 20，所以 训练时每次只生成 20 帧（+1 initial_latent = 21 帧总长），根本没有做长时间外推训练。
+
+  直接导致的问题
+
+  1. 训练只学了 20 帧（5 blocks × 4 frames/block），推理 80 帧时完全是 out-of-distribution — KV cache 中积累的 context 越来越长，模型从未见过这种状态。
+  2. 镜头抖动严重 — Rolling Forcing 在推理时每个 window 只缓存第一个 block 的 KV，后续 block 的 KV 被丢弃重算。训练只有 5 blocks（8 个
+  window），模型学到的一致性只对短程有效。外推到 20 blocks 时，前后 window 的预测不再一致。
+  3. 画面质量比阶段 3 差 — 这是 DMD 蒸馏的典型问题：
+    - 阶段 3（Stage 3）的模型是多步采样（例如 25 步 DDIM），质量天然更高
+    - Rolling Forcing DMD 蒸馏到单步生成，质量有折损是正常的
+    - 700 步可能训练不够（或学习率/loss 还在震荡）
+
+  解决方案
+
+  要真正做长时间外推训练，需要修改训练配置：
+
+  # 改为：
+  min_num_training_frames: 21   # 最短 21 帧
+  num_training_frames: 81       # 最长 81 帧（或更高，显存允许的范围内）
+
+  这样 _run_generator 会在 [20, 80] 帧范围内随机采样生成长度，模型才能学会长序列一致性。
+
+  但是，还有一个关键约束 — 显存。81 帧的 rolling forcing 循环需要 20 个 block × 4 denoising steps = 很多次 forward pass。配合 1.3B 模型和 FSDP，显存可能是瓶颈。
+
+  建议
+
+  1. 短期验证：先用 21 帧推理（--num_output_frames 21）确认蒸馏模型本身质量是否 OK（和阶段 3 比较同长度的质量）
+  2. 开启长时间外推训练：将 num_training_frames 增大（例如 41 或 61），逐步增加
+  3. 检查 loss 曲线：700 步的 generator_loss 和 critic_loss 是否已收敛
+
+  要我帮你修改训练配置开启长时间外推训练吗？
+
+> 我们本来的目的就是训练上时间生成,为什么之前的训练只训练21帧?此外stage3的dmd中学生模型是一个4步的ar模型,而不是多步赛扬的模型 
+  ⎿ 429 本月额度已用尽，如需新增，请联系您所在部门/中心的负责人，可直接在CodeBuddy业务后台调整, 具体可参考：https://www.codebuddy.cn/application-documents 
+    (608c5591bb18b91d12251d93950e1e78/4af0a23c-c312-495b-981f-4988f98d2819)
+
+> /export 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,36 @@
+# Stage 2: Causal ODE Distillation (I2V) - 快速迭代版
+# 教师 = Stage 1 产出的 AR Diffusion 模型 (causal, I2V)
+# 学生 = CausalWanModel (目标: 少步)
+# 输入: ODE trajectory pairs (预计算)
+# 帧结构: 1+4*5 = [1, 4, 4, 4, 4, 4] = 21 帧
+generator_ckpt: outputs/stage1_i2v_1p4x5_fast/checkpoint_model_XXXXXX/model.pt
+generator_grad:
+  model: true
+denoising_step_list:
+- 1000
+- 750
+- 500
+- 250
+warp_denoising_step: true
+generator_task: causal_video
+generator_fsdp_wrap_strategy: size
+text_encoder_fsdp_wrap_strategy: size
+mixed_precision: true
+seed: 42
+sharding_strategy: hybrid_full
+lr: 2.0e-06
+beta1: 0.9
+beta2: 0.999
+weight_decay: 0.01
+batch_size: 1
+log_iters: 1000
+trainer: ode
+gradient_checkpointing: true
+num_frame_per_block: 4
+independent_first_frame: true
+# I2V 特有配置
+i2v: true
+model_kwargs:
+  model_name: Wan2.1-Fun-1.3B-InP
+  timestep_shift: 5.0
+data_path: /apdcephfs/wx_feature/home/cedricnie/data/stage2_ode_trajectories_1p4x5_fast

@@ -1,0 +1,88 @@
+# Stage 3.5: Streaming Long-Time Extrapolation Training (I2V, 1+4*N)
+# Fine-tune Stage 3 DMD checkpoint for long video generation
+# Generator: Wan2.1-Fun-1.3B-InP (loaded from r7_exp4_no_ema checkpoint)
+# Teacher: Wan2.1-I2V-14B-720P, Critic: Wan2.1-I2V-14B-720P
+generator_ckpt: /apdcephfs/wx_feature/home/cedricnie/Causal-Forcing-a093ca5/outputs/r7_exp4_no_ema/checkpoint_model_000500/model.pt
+
+# FSDP wrapping strategies
+generator_fsdp_wrap_strategy: size
+real_score_fsdp_wrap_strategy: size
+fake_score_fsdp_wrap_strategy: size
+text_encoder_fsdp_wrap_strategy: size
+
+# Model names (I2V teacher and critic)
+real_name: Wan2.1-I2V-14B-720P
+fake_name: Wan2.1-I2V-14B-720P
+
+# Denoising step list (same as Stage 3)
+denoising_step_list:
+- 1000
+- 750
+- 500
+- 250
+warp_denoising_step: true
+ts_schedule: false
+num_train_timestep: 1000
+timestep_shift: 5.0
+guidance_scale: 3.0
+denoising_loss_type: flow
+mixed_precision: true
+seed: 42
+sharding_strategy: hybrid_full
+
+# Training hyperparameters
+lr: 5.0e-06
+lr_critic: 1.0e-06
+beta1: 0.0
+beta2: 0.999
+beta1_critic: 0.0
+beta2_critic: 0.999
+weight_decay: 0.01
+batch_size: 1
+ema_weight: 0.99
+ema_start_step: 200
+total_batch_size: 8
+log_iters: 250
+max_iters: 3000
+negative_prompt: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'
+dfake_gen_update_ratio: 5
+
+# Video shape: [B, F, C, H, W]
+image_or_video_shape:
+- 1
+- 21
+- 16
+- 60
+- 104
+
+# Distribution loss and trainer
+distribution_loss: dmd
+trainer: streaming_distillation
+gradient_checkpointing: true
+num_frame_per_block: 4
+load_raw_video: false
+i2v: true
+
+# I2V block structure: 1 + 4*5 = 21 frames per chunk
+independent_first_frame: true
+same_step_across_blocks: true
+last_step_only: false
+context_noise: 0
+
+# Streaming training settings (Stage 3.5 specific)
+streaming_training: true
+streaming_chunk_size: 21
+streaming_max_length: 240
+streaming_min_new_frame: 20
+train_first_chunk: true
+gradient_accumulation_steps: 1
+
+# Attention for long sequences
+model_kwargs:
+  model_name: Wan2.1-Fun-1.3B-InP
+  timestep_shift: 5.0
+  local_attn_size: 12
+  sink_size: 3
+
+# LMDB dataset
+data_path: /apdcephfs/wx_feature/home/cedricnie/data/lmdb_wan21_t2v

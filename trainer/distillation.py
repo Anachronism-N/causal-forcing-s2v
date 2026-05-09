@@ -332,6 +332,12 @@ class Trainer:
             )
            
             generator_loss.backward()
+
+            # After backward completes, clean up entropy reg state
+            # (must stay enabled through backward for gradient checkpointing consistency)
+            if self.model.entropy_reg_enabled:
+                self.model.generator.model.disable_entropy_reg()
+
             generator_grad_norm = self.model.generator.clip_grad_norm_(
                 self.max_grad_norm_generator)
 
@@ -423,6 +429,10 @@ class Trainer:
                             "dmdtrain_gradient_norm": generator_log_dict["dmdtrain_gradient_norm"].mean().item()
                         }
                     )
+                    # Log entropy regularization metrics (if present)
+                    if "entropy_reg_loss" in generator_log_dict:
+                        wandb_loss_dict["entropy_reg_loss"] = generator_log_dict["entropy_reg_loss"].mean().item()
+                        wandb_loss_dict["entropy_reg_mean"] = generator_log_dict["entropy_reg_mean"].mean().item()
 
                 wandb_loss_dict.update(
                     {

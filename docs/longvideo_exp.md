@@ -133,8 +133,8 @@ test_model_perf/
 | **EXP-6** | Participative Compression | P1 | Top-C token 选择 | ✅ | DeepForcing | ✅ 已完成 |
 | **EXP-7** | Deep Sink (大比例 sink) | P1 | Sink 占比 50%+ | ✅ | DeepForcing | ✅ 已完成 |
 | **EXP-8** | Bidirectional Rolling Sink | P1 | 双向 Sink 滚动更新 | ✅ | RollingSink | ✅ 已完成 |
-| **EXP-9** | Block-Relativistic RoPE | P1 | 块相对位置编码 | ❌ | infinity-rope | 待实现 |
-| **EXP-10** | Adaptive Attention Sink | P2 | 生成帧替换参考图 Sink | ✅ | LiveAvatar | 待实现 |
+| **EXP-9** | Block-Relativistic RoPE | P1 | 块相对位置编码 | ❌ | infinity-rope | ✅ 已完成 (v1回退) |
+| **EXP-10** | Adaptive Attention Sink | P2 | 生成帧替换参考图 Sink | ✅ | LiveAvatar | ⚠️ 实验中 (v3有问题) |
 | **EXP-11** | Noisy KV Cache | P2 | 存储带噪中间状态 | ✅ | LiveAvatar | 待实现 |
 | **EXP-12** | Adaptive Anti-Drifting | P2 | Latent 漂移检测+校正 | ❌ | Helios | 待实现 |
 
@@ -348,9 +348,9 @@ FREELOC_SENSITIVE_LAYERS = [0, 1, 4, 6, 7, 9, 10, 11, 13, 14, 15, 16, 18, 22, 23
 
 ---
 
-### EXP-9: Block-Relativistic RoPE (Infinity-RoPE) [待实现]
+### EXP-9: Block-Relativistic RoPE (Infinity-RoPE) [已完成, v1回退]
 
-**优先级**: P1 | **状态**: 待实现
+**优先级**: P1 | **状态**: ✅ 已完成 (v1 为当前推荐版本, v3 已废弃)
 
 **论文**: Infinity-RoPE (arxiv:2511.20649, CVPR 2026)
 
@@ -372,9 +372,9 @@ FREELOC_SENSITIVE_LAYERS = [0, 1, 4, 6, 7, 9, 10, 11, 13, 14, 15, 16, 18, 22, 23
 
 ---
 
-### EXP-10: Adaptive Attention Sink (LiveAvatar) [待实现]
+### EXP-10: Adaptive Attention Sink (LiveAvatar) [实验中]
 
-**优先级**: P2 | **状态**: 待实现
+**优先级**: P2 | **状态**: ⚠️ 实验中 (v3 有头部变大问题)
 
 **论文**: LiveAvatar (arxiv:2412.10433)
 
@@ -503,7 +503,7 @@ Phase 1 中所有实验完全独立, 可并行运行评估。
 EXP-6 (Participative Compression)  ← ✅ 已完成, 与 EXP-1 组合重现 Deep Forcing
 EXP-7 (Deep Sink)                  ← ✅ 已完成, 与 EXP-1 + EXP-6 组合
 EXP-8 (Rolling Sink)               ← ✅ 已完成, 独立方案, 与 Deep Forcing 路线互斥
-EXP-9 (Block-Relativistic RoPE)    ← 待实现, 独立 RoPE 方案, 与 EXP-4 路线互斥
+EXP-9 (Block-Relativistic RoPE)    ← ✅ 已完成 (v1), v3废弃. 独立 RoPE 方案, 与 EXP-4 路线互斥
 ```
 
 Phase 2 存在两条技术路线:
@@ -544,8 +544,8 @@ causal-forcing-it2v/
 │   ├── causal_model_exp6.py         ← EXP-6: Participative Compression [已完成+修复]
 │   ├── causal_model_exp7.py         ← EXP-7: Deep Sink [已完成]
 │   ├── causal_model_exp8.py         ← EXP-8: Rolling Sink [已完成]
-│   ├── causal_model_exp9.py         ← EXP-9: Block-Relativistic RoPE (待实现)
-│   ├── causal_model_exp10.py        ← EXP-10: Adaptive Sink (待实现)
+│   ├── causal_model_exp9.py         ← EXP-9: Block-Relativistic RoPE [已完成, v1回退]
+│   ├── causal_model_exp10.py        ← EXP-10: Adaptive Sink (实验中, v3有问题)
 │   └── causal_model_exp11.py        ← EXP-11: Noisy KV Cache (待实现)
 ├── configs/
 │   ├── exp1_sink_rope.yaml          ← EXP-1 config [已完成]
@@ -556,7 +556,7 @@ causal-forcing-it2v/
 │   ├── exp6_participative_compression.yaml  ← EXP-6 config [已完成]
 │   ├── exp7_deep_sink.yaml          ← EXP-7 config [已完成+修复: local_attn_size 12→24]
 │   ├── exp8_rolling_sink.yaml       ← EXP-8 config [已完成]
-│   └── exp{9-12}_*.yaml             ← 后续实验 config (待创建)
+│   └── exp{9-12}_*.yaml             ← 后续实验 config (EXP-9已完成, 10实验中, 11-12待创建)
 ├── inference_exp1.py                ← EXP-1 推理入口 [已完成]
 ├── inference_exp2.py                ← EXP-2 推理入口 [已完成]
 ├── inference_exp3.py                ← EXP-3 推理入口 [已完成]
@@ -565,7 +565,7 @@ causal-forcing-it2v/
 ├── inference_exp6.py                ← EXP-6 推理入口 [已完成]
 ├── inference_exp7.py                ← EXP-7 推理入口 [已完成]
 ├── inference_exp8.py                ← EXP-8 推理入口 [已完成]
-├── inference_exp{9-12}.py           ← 后续实验推理入口 (待创建)
+├── inference_exp{9-12}.py           ← 后续实验推理入口 (EXP-9已完成, 10实验中, 11-12待创建)
 ├── eval_metrics.py                  ← 自动化评估脚本 [已完成]
 ├── pipeline/
 │   ├── causal_inference.py           ← 原始文件, 不修改
@@ -1120,3 +1120,115 @@ Quality Std        ↓ |           0.0234 |         0.0198 |         0.0231
 | VBench | `vbench` 包 | 参见 github | 多维度视频生成评测基准 (清华) |
 
 如需安装 LPIPS: `pip install lpips`, 然后在 `eval_metrics.py` 中启用 LPIPS-based temporal consistency。
+
+---
+
+## 十三、Phase 2 实验结果与版本管理 (2026-05-03 更新)
+
+### 13.1 各实验版本迭代记录
+
+EXP-6/8/9 进行了多轮迭代 (v1 → v4/v3), 下表记录每个版本的问题与最终可用性判定:
+
+| 实验 | 版本 | 文件 | 核心变更 | 结果 | 可用性 |
+|------|------|------|---------|------|--------|
+| **EXP-6** | v1 | `causal_model_exp6.py` | PC Top-C 选择 + Sink RoPE delta | 效果可用, 有轻微跳变但可接受 | ✅ **当前推荐版本** |
+| EXP-6 | v4 | `causal_model_exp6_v4.py` | 修正 Sink RoPE delta 计算 + 持久化 PC flag + 使用 `stage3_dmd_i2v` checkpoint | 从第二帧开始完全噪声 | ❌ 不可用 |
+| **EXP-8** | v1 | `causal_model_exp8.py` | 双向 Rolling Sink refresh | 效果可用, 轻微人脸 ID 漂移但可接受 | ✅ **当前推荐版本** |
+| EXP-8 | v4 | `causal_model_exp8_v4.py` | Rolling Value Sink (仅替换 V, K 用 delta 旋转) + 使用 `stage3_dmd_i2v` checkpoint | 从第二帧开始完全噪声 | ❌ 不可用 |
+| **EXP-9** | v1 | `causal_model_exp9.py` | Block-Relativistic RoPE, 存储 raw key + 整窗口重编码 | 有轻微跳变, 相对最好 | ✅ **当前推荐版本** |
+| EXP-9 | v3 | `causal_model_exp9_v3.py` | 距离相对位置编码 (distance-based) | 每两帧之间都存在跳变, 不可用 | ❌ 不可用 |
+
+### 13.2 v4/v3 版本失败分析
+
+**共同问题**: EXP-6v4、EXP-8v4、EXP-9v3 的推理结果从第二帧开始完全是噪声 (EXP-9v3 则是帧间严重跳变)。
+
+**根因分析**:
+
+1. **Checkpoint 不匹配** (EXP-6v4, EXP-8v4 的主要原因):
+   - v4 版本的 config (`exp6_v4.yaml`, `exp8_v4.yaml`) 将 `generator_ckpt` 从 `r7_exp4_no_ema/checkpoint_model_000500/model.pt` 改为 `stage3_dmd_i2v/checkpoint_model_004500/model.pt`
+   - `stage3_dmd_i2v` 是 DMD 蒸馏模型, 与 training-free attention 修改可能不兼容
+   - 推理时若未传 `--checkpoint_path`, pipeline 只加载 base 预训练权重 (未经 causal forcing 微调), 必然产生噪声
+   - **所有工作的 v1 版本** 均使用 `r7_exp4_no_ema` checkpoint
+
+2. **代码级别问题** (次要因素, 影响长视频而非第二帧):
+   - EXP-6v4: PC 裁剪后帧索引被错误压缩 (line 230), 导致 Sink RoPE delta 计算偏差
+   - EXP-8v4: Rolling refresh 使用 stale original V, 而非当前 denoising step 的实际值
+   - EXP-9v3: 所有 ref frame token 被编码为相同的 temporal position, 丧失帧内时间区分度; 每两帧跳变说明 distance-based 相对位置方案与 causal forcing 的 4 帧 block 结构存在根本冲突
+
+3. **EXP-9v3 特殊问题**:
+   - v3 的 distance-based 相对位置编码导致每两帧出现跳变, 属于方法论层面的问题
+   - v1 的 block-relativistic 方案 (存储 raw key 后重新编码) 虽然也有轻微跳变, 但质量远优于 v3
+
+### 13.3 版本回退决策
+
+**决策**: 将 EXP-6、EXP-8、EXP-9 全部回退到 v1 版本。
+
+**已恢复文件** (2026-05-03):
+- EXP-9 v1 从 git commit `539195b` 恢复:
+  - `wan/modules/causal_model_exp9.py` — Block-Relativistic RoPE 模型 patch
+  - `inference_exp9.py` — 推理入口
+  - `configs/exp9_block_relativistic.yaml` — 配置 (使用 `r7_exp4_no_ema` checkpoint)
+
+EXP-6 v1 和 EXP-8 v1 文件未被删除, 无需恢复:
+- `wan/modules/causal_model_exp6.py` + `inference_exp6.py` + `configs/exp6_participative_compression.yaml`
+- `wan/modules/causal_model_exp8.py` + `inference_exp8.py` + `configs/exp8_rolling_sink.yaml`
+
+**v4/v3 文件保留但不再推荐**:
+- `causal_model_exp6_v4.py`, `causal_model_exp8_v4.py`, `causal_model_exp9_v3.py` — 保留作为参考, 不再使用
+
+### 13.4 当前全部实验可用性总表
+
+| 编号 | 名称 | 当前版本 | 可用性 | 主要问题 | 推荐用途 |
+|------|------|---------|--------|---------|---------|
+| **EXP-1** | Sink RoPE Re-alignment | v1 | ✅ 可用 | 无明显问题 | **基础组件**, 所有依赖 sink 的方案必须叠加 |
+| **EXP-2** | Multi-head RoPE Jitter | v1 | ✅ 可用 | 效果微妙, σ=0.8 时短序列无退化 | 超长视频防 sink-collapse |
+| **EXP-3** | EMA-Sink | v1 | ✅ 可用 | α=0.999 效果接近 baseline, 需调参 | 与 EXP-1 组合使用 |
+| **EXP-4** | VRPR 位置重编码 | v4 (fix) | ✅ 可用 | v1~v3 有 5s 后帧重复 bug, v4 已修复 | **RoPE OOD 根本解决方案** |
+| **EXP-4b** | VRPR 全窗口重编码 | v1 | ✅ 可用 | EXP-4 的完整版, 全窗口重新编码 | EXP-4 的高质量替代 |
+| **EXP-5** | Layer-Adaptive | v1 | ✅ 可用 | 集成在 EXP-4 的 `--layer_adaptive` | 减少不必要的 RoPE 修改 |
+| **EXP-6** | Participative Compression | **v1** ← 回退 | ✅ 可用 | v4 从第二帧开始噪声, 已回退到 v1 | Deep Forcing 路线核心 |
+| **EXP-7** | Deep Sink | v1 (fix) | ✅ 可用 | 已修复 local_attn_size 12→24 | 大比例 sink 锚点 |
+| **EXP-8** | Bidirectional Rolling Sink | **v1** ← 回退 | ✅ 可用 | v4 从第二帧开始噪声, 已回退到 v1 | 独立路线, 动态 sink 刷新 |
+| **EXP-9** | Block-Relativistic RoPE | **v1** ← 回退 | ⚠️ 勉强可用 | 有轻微跳变; v3 每两帧跳变更严重 | 超长 RoPE 外推, 需后续优化 |
+| **EXP-10** | Adaptive Attention Sink | v3 | ⚠️ 实验中 | 头部逐渐变大问题 | 待修复 |
+| EXP-11 | Noisy KV Cache | — | 🔲 未实现 | — | — |
+| EXP-12 | Adaptive Anti-Drifting | — | 🔲 未实现 | — | — |
+
+### 13.5 推荐推理命令 (回退后)
+
+```bash
+CKPT=/apdcephfs/wx_feature/home/cedricnie/Causal-Forcing-a093ca5/outputs/r7_exp4_no_ema/checkpoint_model_000500/model.pt
+DATA=/apdcephfs/wx_feature/home/cedricnie/LongLive/test_model_perf
+
+# === EXP-6 v1: Participative Compression (推荐) ===
+python inference_exp6.py \
+  --config_path configs/exp6_participative_compression.yaml \
+  --checkpoint_path $CKPT --data_path $DATA \
+  --output_folder outputs/exp6_v1_84f --num_output_frames 84 --i2v
+
+# === EXP-8 v1: Bidirectional Rolling Sink (推荐) ===
+python inference_exp8.py \
+  --config_path configs/exp8_rolling_sink.yaml \
+  --checkpoint_path $CKPT --data_path $DATA \
+  --output_folder outputs/exp8_v1_84f --num_output_frames 84 --i2v
+
+# === EXP-9 v1: Block-Relativistic RoPE (可用但有跳变) ===
+python inference_exp9.py \
+  --config_path configs/exp9_block_relativistic.yaml \
+  --checkpoint_path $CKPT --data_path $DATA \
+  --output_folder outputs/exp9_v1_84f --num_output_frames 84 --i2v
+```
+
+> **重要**: 所有命令必须使用 `r7_exp4_no_ema` checkpoint (`--checkpoint_path`)。`stage3_dmd_i2v` checkpoint 与 training-free attention 修改不兼容。
+
+### 13.6 技术路线推荐
+
+基于当前实验结果, **三条技术路线的优劣对比**:
+
+| 路线 | 组合 | 效果 | 推荐度 |
+|------|------|------|--------|
+| **A: Deep Forcing** | EXP-1 + EXP-6 + EXP-7 | Sink RoPE 补偿 + PC 智能驱逐 + 大比例 sink = 最完整方案 | ⭐⭐⭐ |
+| **B: Rolling Sink** | EXP-8 (含 EXP-1 delta) | 动态 sink 刷新, 实现简洁, 独立可用 | ⭐⭐⭐ |
+| **C: Infinity-RoPE** | EXP-9 | 理论优雅但有帧间跳变, 需进一步优化 | ⭐⭐ |
+
+所有路线均可叠加 EXP-4 (VRPR) 进一步解决 RoPE OOD 问题。
