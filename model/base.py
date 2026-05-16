@@ -314,7 +314,9 @@ class SelfForcingModel(BaseModel):
             same_step_across_blocks=self.args.same_step_across_blocks,
             last_step_only=self.args.last_step_only,
             num_max_frames=self.num_training_frames,
-            context_noise=self.args.context_noise
+            context_noise=self.args.context_noise,
+            offload_kv_cache=getattr(self.args, "kv_cache_offload", False),
+            grad_blocks=getattr(self.args, "grad_blocks", -1)
         )
         
 

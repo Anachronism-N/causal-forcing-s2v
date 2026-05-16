@@ -1,0 +1,102 @@
+# Stage 1: 14B I2V + InfiniteTalk Audio — AR Diffusion Training
+# 从 Wan2.1-I2V-14B-720P 加载基座权重
+# 从 InfiniteTalk safetensors 加载音频模块权重 (audio_proj + audio_cross_attn + norm_x)
+# 使用 Teacher Forcing + causal attention mask + 音频条件训练
+# 音频注入方式: InfiniteTalk 兼容 (ITAudioCrossAttention + rope_1d)
+
+trainer: diffusion
+
+# 基座权重: 自动从 wan_models/Wan2.1-I2V-14B-720P/ 加载 (WanDiffusionWrapper 处理)
+# 不需要 generator_ckpt，基座权重通过 model_name 自动加载 sharded safetensors
+
+# InfiniteTalk 音频权重 (audio_proj + blocks.*.audio_cross_attn + blocks.*.norm_x)
+infinitetalk_weight: wan_models/InfiniteTalk/single/infinitetalk.safetensors
+
+# CLIP 模型路径 (14B I2V 用)
+clip_model_dir: wan_models/Wan2.1-I2V-14B-720P
+
+# FSDP
+generator_fsdp_wrap_strategy: size
+text_encoder_fsdp_wrap_strategy: size
+
+# Diffusion 配置
+num_train_timestep: 1000
+timestep_shift: 5.0
+guidance_scale: 3.0
+denoising_loss_type: flow
+mixed_precision: true
+seed: 42
+sharding_strategy: hybrid_full
+
+# 优化器
+lr: 1.0e-06
+beta1: 0.0
+beta2: 0.999
+weight_decay: 0.01
+
+# 训练控制
+batch_size: 1
+total_batch_size: 8
+ema_weight: 0.99
+ema_start_step: 2000000000
+log_iters: 500
+max_iters: 6000
+gradient_checkpointing: true
+
+# 帧结构
+num_frame_per_block: 4
+image_or_video_shape:
+- 1
+- 21
+- 16
+- 60
+- 104
+
+# Teacher Forcing
+teacher_forcing: true
+noise_augmentation_max_timestep: 0
+
+# I2V + Causal
+i2v: true
+causal: true
+independent_first_frame: true
+
+# 14B 模型参数 + InfiniteTalk 音频
+model_kwargs:
+  model_name: Wan2.1-I2V-14B-720P
+  timestep_shift: 5.0
+  model_init_kwargs:
+    model_type: i2v
+    patch_size: [1, 2, 2]
+    text_len: 512
+    in_dim: 36
+    dim: 5120
+    ffn_dim: 13824
+    freq_dim: 256
+    text_dim: 4096
+    out_dim: 16
+    num_heads: 40
+    num_layers: 40
+    qk_norm: true
+    cross_attn_norm: true
+    eps: 1.0e-6
+    use_audio: true
+    audio_hidden_size: 32
+    audio_attn_type: infinitetalk
+
+# 音频配置
+use_audio: true
+audio_hidden_size: 32
+wav2vec_path: wan_models/chinese-wav2vec2-base
+audio_encoder_type: chinese-wav2vec2
+
+negative_prompt: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'
+load_raw_video: false
+
+# 视频参数
+fps: 16
+target_h: 480
+target_w: 832
+
+# 数据路径 (音频-视频配对 metadata.jsonl)
+data_path: /apdcephfs/wx_feature/home/cedricnie/data/s2v_unified/metadata.jsonl

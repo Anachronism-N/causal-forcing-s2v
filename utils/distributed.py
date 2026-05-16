@@ -73,12 +73,92 @@ def barrier():
         dist.barrier()
 
 
+def _resolve_master_ip(rank, host, port):
+    """
+    修复多节点 hostname 冲突问题：
+    在腾讯集群中，所有节点 hostname 相同（TENCENT64.site），但每个节点的
+    /etc/hosts 将该 hostname 映射到自己的 IP。torchrun 设置 MASTER_ADDR=hostname
+    后，每个节点解析到不同的 IP，导致 init_process_group hang。
+
+    解决方案：rank 0 将自己的真实 IP 写入共享文件系统，其他 rank 读取。
+    """
+    import socket
+    # 检查是否存在 hostname 冲突（不同节点解析到不同 IP）
+    try:
+        my_ip = socket.gethostbyname(host)
+    except socket.gaierror:
+        return host  # 无法解析，保持原样
+
+    # 获取本节点的 bond1 IP（多节点通信网卡）
+    import subprocess
+    local_ip = None
+    try:
+        result = subprocess.run(
+            ["ip", "-4", "addr", "show", "bond1"],
+            capture_output=True, text=True, timeout=5
+        )
+        for line in result.stdout.split('\n'):
+            line = line.strip()
+            if line.startswith('inet '):
+                local_ip = line.split()[1].split('/')[0]
+                break
+    except Exception:
+        pass
+
+    if local_ip is None:
+        return host  # 无法获取本机 IP，保持原样
+
+    # 如果 hostname 解析到本机 IP，说明是 hostname 冲突场景
+    if my_ip == local_ip:
+        # 使用共享文件系统广播 rank 0 的 IP
+        logdir = os.environ.get("LOGDIR", "/tmp")
+        run_id = os.environ.get("TORCHELASTIC_RUN_ID", "default")
+        ip_file = os.path.join(logdir, f".rank0_ip_{run_id}_{port}")
+
+        if rank == 0:
+            # rank 0: 写入自己的 IP
+            os.makedirs(os.path.dirname(ip_file), exist_ok=True)
+            with open(ip_file, 'w') as f:
+                f.write(local_ip)
+            print(
+                f"[{time.strftime('%F %T')}] [distributed pid={os.getpid()} rank={rank}] "
+                f"rank 0 IP broadcast: {local_ip} (written to {ip_file})",
+                flush=True,
+            )
+            return local_ip
+        else:
+            # 其他 rank: 等待 rank 0 写入 IP
+            wait_start = time.time()
+            while not os.path.exists(ip_file):
+                if time.time() - wait_start > 300:
+                    print(
+                        f"[{time.strftime('%F %T')}] [distributed pid={os.getpid()} rank={rank}] "
+                        f"TIMEOUT waiting for rank 0 IP file: {ip_file}, using hostname",
+                        flush=True,
+                    )
+                    return host
+                time.sleep(0.5)
+            with open(ip_file, 'r') as f:
+                rank0_ip = f.read().strip()
+            print(
+                f"[{time.strftime('%F %T')}] [distributed pid={os.getpid()} rank={rank}] "
+                f"got rank 0 IP: {rank0_ip} (from {ip_file})",
+                flush=True,
+            )
+            return rank0_ip
+
+    return host
+
+
 def launch_distributed_job(backend: str = "nccl"):
     rank = int(os.environ["RANK"])
     local_rank = int(os.environ["LOCAL_RANK"])
     world_size = int(os.environ["WORLD_SIZE"])
     host = os.environ["MASTER_ADDR"]
     port = int(os.environ["MASTER_PORT"])
+
+    # 修复多节点 hostname 冲突
+    host = _resolve_master_ip(rank, host, port)
 
     if ":" in host:  # IPv6
         init_method = f"tcp://[{host}]:{port}"

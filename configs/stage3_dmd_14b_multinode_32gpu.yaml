@@ -1,0 +1,124 @@
+# Stage 3: DMD Distillation (I2V) -- 14B Student, Skip Stage 2
+# Multi-Node 32-GPU (4 nodes x 8 GPUs/node, NVIDIA A800-SXM4-80GB) configuration
+#
+# Student (generator) = 14B I2V Stage1 checkpoint (1+4*5 config)
+# Teacher (real_score) = Wan2.1-I2V-14B-720P (bidirectional, frozen, CPU offload)
+# Critic  (fake_score) = Wan2.1-I2V-14B-720P (bidirectional, trainable, CPU offload)
+# Frame structure: [1, 4, 4, 4, 4, 4] = 1 + 4*5 = 21 frames
+#
+# 显存策略 (A800 80GB x 32卡):
+#   - 3x14B 模型 FSDP full_shard 分布到 32 张卡
+#   - 每张卡 param shard ≈ (14B*3*2B)/32 ≈ 2.6GB (bf16)
+#   - real_score & fake_score CPU offload 节省峰值显存
+#   - generator activation offload 到 CPU
+#   - gradient_checkpointing 减少 activation 显存
+
+# ---- Generator: 14B causal, loaded from Stage1 checkpoint ----
+generator_ckpt: /apdcephfs_gy2/share_303214315/cedricnie/develop/stage1_1900.pt
+generator_grad:
+  model: true
+
+# ---- Teacher & Critic (both 14B) ----
+real_name: Wan2.1-I2V-14B-720P
+fake_name: Wan2.1-I2V-14B-720P
+
+# ---- FSDP wrap strategy ----
+generator_fsdp_wrap_strategy: size
+real_score_fsdp_wrap_strategy: size
+fake_score_fsdp_wrap_strategy: size
+text_encoder_fsdp_wrap_strategy: size
+
+# ---- CPU Offload 策略 ----
+# generator: 不 CPU offload (self-forcing pipeline 需要多次 forward，搬运代价太大)
+# real_score: CPU offload (冻结，仅短暂使用)
+# fake_score: CPU offload (可训练，FSDP 自动搬运)
+# text_encoder / clip_encoder / vae: CPU offload
+generator_cpu_offload: false
+generator_activation_offload: true
+kv_cache_offload: false
+real_score_cpu_offload: true
+fake_score_cpu_offload: true
+text_encoder_cpu_offload: true
+clip_encoder_cpu_offload: true
+vae_cpu_offload: true
+
+# ---- Denoising schedule (单步) ----
+denoising_step_list:
+- 1000
+warp_denoising_step: true
+ts_schedule: false
+num_train_timestep: 1000
+timestep_shift: 5.0
+
+# ---- Guidance ----
+guidance_scale: 3.0
+
+# ---- Loss ----
+denoising_loss_type: flow
+distribution_loss: dmd
+
+# ---- Optimizer ----
+mixed_precision: true
+seed: 42
+sharding_strategy: full
+lr: 2.0e-06
+lr_critic: 4.0e-07
+beta1: 0.0
+beta2: 0.999
+beta1_critic: 0.0
+beta2_critic: 0.999
+weight_decay: 0.01
+
+# ---- Batch ----
+batch_size: 1
+total_batch_size: 1
+
+# ---- EMA: DISABLED ----
+ema_weight: 0.99
+ema_start_step: 999999
+
+# ---- Logging & saving ----
+log_iters: 100
+max_iters: 500
+
+# ---- Negative prompt for CFG ----
+negative_prompt: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'
+
+# ---- DMD: critic-to-generator update ratio ----
+dfake_gen_update_ratio: 5
+
+# ---- Data shape ----
+image_or_video_shape:
+- 1
+- 21
+- 16
+- 60
+- 104
+
+# ---- Trainer ----
+trainer: score_distillation
+gradient_checkpointing: true
+
+# ---- 梯度 block 数控制 ----
+# grad_blocks: 最后几个 block 启用梯度
+#   -1 = 所有 block 带梯度
+#    1 = 只有最后 1 个 block（4帧）带梯度（节省显存）
+#    2 = 最后 2 个 block（8帧）带梯度（折中）
+grad_blocks: 1
+
+# ---- Frame structure: 1+4*5 ----
+num_frame_per_block: 4
+independent_first_frame: true
+load_raw_video: false
+
+# ---- I2V ----
+i2v: true
+causal: true
+
+# ---- Model kwargs: 14B I2V as generator base ----
+model_kwargs:
+  model_name: Wan2.1-I2V-14B-720P
+  timestep_shift: 5.0
+
+# ---- Data ----
+data_path: /apdcephfs_gy2/share_302533218/cedricnie/data/lmdb_wan21_t2v

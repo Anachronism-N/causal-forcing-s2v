@@ -1,6 +1,7 @@
 import gc
 import logging
 import numpy as np
+from contextlib import contextmanager, nullcontext
 from utils.dataset import cycle
 from utils.dataset import TextDataset
 from utils.distributed import EMA_FSDP, fsdp_wrap, fsdp_state_dict, launch_distributed_job
@@ -20,6 +21,28 @@ def debug_log(message, rank=None):
         f"[{time.strftime('%F %T')}] [distillation pid={os.getpid()} rank={resolved_rank}] {message}",
         flush=True,
     )
+
+
+@contextmanager
+def activation_offload_context():
+    """将 autograd 保存的中间张量 offload 到 CPU，backward 时再搬回 GPU。
+
+    适用于显存紧张但 CPU RAM 充足的场景（如 3×14B DMD 训练）。
+    只 offload 大张量（>1024 元素）以避免小张量频繁搬运的开销。
+    """
+    def pack_hook(tensor):
+        if tensor.numel() > 1024 and tensor.is_cuda:
+            return (tensor.device, tensor.to("cpu", non_blocking=True))
+        return (None, tensor)
+
+    def unpack_hook(packed):
+        device, tensor = packed
+        if device is not None:
+            return tensor.to(device, non_blocking=True)
+        return tensor
+
+    with torch.autograd.graph.saved_tensors_hooks(pack_hook, unpack_hook):
+        yield
 
 
 class Trainer:
@@ -76,7 +99,7 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.generator_fsdp_wrap_strategy,
-            cpu_offload=False
+            cpu_offload=getattr(config, "generator_cpu_offload", False)
         )
 
         self.model.real_score = fsdp_wrap(
@@ -84,7 +107,7 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.real_score_fsdp_wrap_strategy,
-            cpu_offload=False
+            cpu_offload=getattr(config, "real_score_cpu_offload", False)
         )
 
         self.model.fake_score = fsdp_wrap(
@@ -92,7 +115,7 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.fake_score_fsdp_wrap_strategy,
-            cpu_offload=False
+            cpu_offload=getattr(config, "fake_score_cpu_offload", False)
         )
 
         self.model.text_encoder = fsdp_wrap(
@@ -103,10 +126,18 @@ class Trainer:
             cpu_offload=getattr(config, "text_encoder_cpu_offload", False)
         )
 
-        # I2V: 将 CLIP 编码器移到 GPU（不需要训练，不需要 FSDP）
+        # I2V: CLIP 编码器设备管理
+        # clip_encoder_cpu_offload=true 时保持在 CPU，forward 时临时搬到 GPU
+        # 否则常驻 GPU
+        self._clip_on_cpu = getattr(config, "clip_encoder_cpu_offload", False)
         if self.model.clip_encoder is not None:
-            self.model.clip_encoder = self.model.clip_encoder.to(
-                device=self.device, dtype=torch.bfloat16 if config.mixed_precision else torch.float32)
+            clip_dtype = torch.bfloat16 if config.mixed_precision else torch.float32
+            if self._clip_on_cpu:
+                self.model.clip_encoder = self.model.clip_encoder.to(dtype=clip_dtype)
+                debug_log("[MEM] CLIP encoder stays on CPU, will be moved to GPU on demand")
+            else:
+                self.model.clip_encoder = self.model.clip_encoder.to(
+                    device=self.device, dtype=clip_dtype)
 
         # [EXP3] fake_score 随机扰动初始化：在 FSDP 包装后对 fake_score 添加随机扰动
         perturb_scale = getattr(config, 'exp_perturb_fake_score', 0.0)
@@ -119,9 +150,16 @@ class Trainer:
                         param.add_(noise)
             debug_log(f"[EXP3] fake_score 扰动完成")
 
+        # VAE 设备管理
+        self._vae_on_cpu = getattr(config, "vae_cpu_offload", False)
         if not config.no_visualize or config.load_raw_video or getattr(config, 'i2v', False):
-            self.model.vae = self.model.vae.to(
-                device=self.device, dtype=torch.bfloat16 if config.mixed_precision else torch.float32)
+            vae_dtype = torch.bfloat16 if config.mixed_precision else torch.float32
+            if self._vae_on_cpu:
+                self.model.vae = self.model.vae.to(dtype=vae_dtype)
+                debug_log("[MEM] VAE stays on CPU, will be moved to GPU on demand")
+            else:
+                self.model.vae = self.model.vae.to(
+                    device=self.device, dtype=vae_dtype)
 
         self.generator_optimizer = torch.optim.AdamW(
             [param for param in self.model.generator.parameters()
@@ -215,6 +253,9 @@ class Trainer:
         self.max_grad_norm_critic = getattr(config, "max_grad_norm_critic", 10.0)
         self.max_iters = int(config.max_iters) if getattr(config, "max_iters", None) is not None else None
         self.previous_time = None
+        self.activation_offload = getattr(config, "generator_activation_offload", False)
+        if self.activation_offload:
+            debug_log("[MEM] Generator activation offload enabled: saved tensors will be offloaded to CPU")
 
     def save(self):
         print("Start gathering distributed model states...")
@@ -299,6 +340,12 @@ class Trainer:
 
             # I2V: 编码 CLIP 特征并构造 y (image latent + mask)
             if self.config.i2v and self.model.clip_encoder is not None:
+                # CPU offload: 临时将 CLIP/VAE 搬到 GPU 进行编码，完成后搬回 CPU
+                if self._clip_on_cpu:
+                    self.model.clip_encoder = self.model.clip_encoder.to(self.device)
+                if self._vae_on_cpu:
+                    self.model.vae = self.model.vae.to(self.device)
+
                 # 从 batch 中获取参考图像
                 ref_image = batch.get("image", None)
                 if ref_image is not None:
@@ -309,7 +356,7 @@ class Trainer:
                     first_frame_pixel = self.model.vae.decode_to_pixel(
                         first_frame_latent).to(self.dtype)  # [B, 1, 3, H, W]
                     ref_image = first_frame_pixel[:, 0]  # [B, 3, H, W]
-                
+
                 if ref_image is not None:
                     clip_fea, y_list = self.model.encode_i2v_conditions(
                         ref_image=ref_image,
@@ -321,17 +368,29 @@ class Trainer:
                     unconditional_dict["clip_fea"] = clip_fea
                     unconditional_dict["y"] = y_list
 
+                # 编码完成，将 CLIP/VAE 搬回 CPU 释放显存
+                if self._clip_on_cpu:
+                    self.model.clip_encoder = self.model.clip_encoder.to("cpu")
+                    torch.cuda.empty_cache()
+                if self._vae_on_cpu:
+                    self.model.vae = self.model.vae.to("cpu")
+                    torch.cuda.empty_cache()
+
         # Step 3: Store gradients for the generator (if training the generator)
         if train_generator:
-            generator_loss, generator_log_dict = self.model.generator_loss(
-                image_or_video_shape=image_or_video_shape,
-                conditional_dict=conditional_dict,
-                unconditional_dict=unconditional_dict,
-                clean_latent=clean_latent,
-                initial_latent=image_latent if self.config.i2v else None
-            )
-           
-            generator_loss.backward()
+            # 使用 activation offload：将 autograd 保存的中间张量 offload 到 CPU
+            # 以大幅降低 GPU 显存峰值（forward 保存的 activations 是主要显存消耗）
+            ctx = activation_offload_context() if self.activation_offload else nullcontext()
+            with ctx:
+                generator_loss, generator_log_dict = self.model.generator_loss(
+                    image_or_video_shape=image_or_video_shape,
+                    conditional_dict=conditional_dict,
+                    unconditional_dict=unconditional_dict,
+                    clean_latent=clean_latent,
+                    initial_latent=image_latent if self.config.i2v else None
+                )
+
+                generator_loss.backward()
 
             # After backward completes, clean up entropy reg state
             # (must stay enabled through backward for gradient checkpointing consistency)
@@ -392,6 +451,8 @@ class Trainer:
                     debug_log(f"step={self.step} | GEN_UPDATE | loss={gen_loss:.6f} grad_norm={gen_grad:.4f} dmd_grad_norm={dmd_grad:.6f}")
 
             # Train the critic
+            # 释放 generator step 残留的显存（KV cache 等）
+            torch.cuda.empty_cache()
             self.critic_optimizer.zero_grad(set_to_none=True)
             batch = next(self.dataloader)
             critic_log_dict = self.fwdbwd_one_step(batch, False)

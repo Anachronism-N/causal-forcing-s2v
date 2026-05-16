@@ -16,6 +16,8 @@ class SelfForcingTrainingPipeline:
                  last_step_only: bool = False,
                  num_max_frames: int = 21,
                  context_noise: int = 0,
+                 offload_kv_cache: bool = False,
+                 grad_blocks: int = -1,
                  **kwargs):
         super().__init__()
         self.scheduler = scheduler
@@ -41,6 +43,29 @@ class SelfForcingTrainingPipeline:
         self.same_step_across_blocks = same_step_across_blocks
         self.last_step_only = last_step_only
         self.kv_cache_size = num_max_frames * self.frame_seq_length
+        self.offload_kv_cache = offload_kv_cache
+        # grad_blocks: 控制有多少个 block 启用梯度
+        #   -1 = 所有 block 带梯度（原始行为，需要更多显存）
+        #    1 = 只有最后 1 个 block 带梯度（节省 ~5/6 激活显存）
+        #    N = 最后 N 个 block 带梯度
+        self.grad_blocks = grad_blocks
+
+    def _kv_cache_to_gpu(self):
+        """将 KV cache 从 CPU pinned memory 搬运到 GPU。"""
+        if not self.offload_kv_cache:
+            return
+        for cache in self.kv_cache1:
+            cache["k"] = cache["k"].to(self._gpu_device, non_blocking=True)
+            cache["v"] = cache["v"].to(self._gpu_device, non_blocking=True)
+
+    def _kv_cache_to_cpu(self):
+        """将 KV cache 从 GPU 搬运回 CPU pinned memory，释放 GPU 显存。"""
+        if not self.offload_kv_cache:
+            return
+        for cache in self.kv_cache1:
+            cache["k"] = cache["k"].to("cpu", non_blocking=True).pin_memory()
+            cache["v"] = cache["v"].to("cpu", non_blocking=True).pin_memory()
+        torch.cuda.empty_cache()
 
     def generate_and_sync_list(self, num_blocks, num_denoising_steps, device):
         rank = dist.get_rank() if dist.is_initialized() else 0
@@ -88,14 +113,14 @@ class SelfForcingTrainingPipeline:
             dtype=noise.dtype
         )
 
-        # Step 1: Initialize KV cache to all zeros
+        # Step 1: Initialize KV cache to all zeros (释放旧缓存后重新分配)
+        self._free_caches()
         self._initialize_kv_cache(
             batch_size=batch_size, dtype=noise.dtype, device=noise.device
         )
         self._initialize_crossattn_cache(
             batch_size=batch_size, dtype=noise.dtype, device=noise.device
         )
-        
 
         # Step 2: Cache context feature
         current_start_frame = 0
@@ -104,6 +129,7 @@ class SelfForcingTrainingPipeline:
             # Assume num_input_frames is 1 + self.num_frame_per_block * num_input_blocks
             output[:, :1] = initial_latent
             with torch.no_grad():
+                self._kv_cache_to_gpu()
                 self.generator(
                     noisy_image_or_video=initial_latent,
                     conditional_dict=conditional_dict,
@@ -112,6 +138,7 @@ class SelfForcingTrainingPipeline:
                     crossattn_cache=self.crossattn_cache,
                     current_start=current_start_frame * self.frame_seq_length
                 )
+                self._kv_cache_to_cpu()
             current_start_frame += 1
 
         # Step 3: Temporal denoising loop
@@ -121,7 +148,14 @@ class SelfForcingTrainingPipeline:
             all_num_frames = [1] + all_num_frames
         num_denoising_steps = len(self.denoising_step_list)
         exit_flags = self.generate_and_sync_list(len(all_num_frames), num_denoising_steps, device=noise.device)
-        start_gradient_frame_index = num_output_frames - 21
+        # grad_blocks 控制有多少个 block 启用梯度：
+        #   -1 = 所有 block（原始行为，= num_output_frames - 21）
+        #    N = 最后 N 个 block
+        if self.grad_blocks == -1:
+            start_gradient_frame_index = num_output_frames - 21
+        else:
+            grad_frames = sum(all_num_frames[-self.grad_blocks:])
+            start_gradient_frame_index = num_output_frames - grad_frames
 
         # for block_index in range(num_blocks):
         for block_index, current_num_frames in enumerate(all_num_frames):
@@ -150,6 +184,7 @@ class SelfForcingTrainingPipeline:
 
                     if not exit_flag:
                         with torch.no_grad():
+                            self._kv_cache_to_gpu()
                             _, denoised_pred = self.generator(
                                 noisy_image_or_video=noisy_input,
                                 conditional_dict=conditional_dict,
@@ -158,6 +193,7 @@ class SelfForcingTrainingPipeline:
                                 crossattn_cache=self.crossattn_cache,
                                 current_start=current_start_frame * self.frame_seq_length
                             )
+                            self._kv_cache_to_cpu()
                             next_timestep = self.denoising_step_list[index + 1]
                             noisy_input = self.scheduler.add_noise(
                                 denoised_pred.flatten(0, 1),
@@ -170,6 +206,7 @@ class SelfForcingTrainingPipeline:
                         # with torch.set_grad_enabled(current_start_frame >= start_gradient_frame_index):
                         if current_start_frame < start_gradient_frame_index: # Always True as long as we train 21 latent frames
                             with torch.no_grad():
+                                self._kv_cache_to_gpu()
                                 _, denoised_pred = self.generator(
                                     noisy_image_or_video=noisy_input,
                                     conditional_dict=conditional_dict,
@@ -178,7 +215,9 @@ class SelfForcingTrainingPipeline:
                                     crossattn_cache=self.crossattn_cache,
                                     current_start=current_start_frame * self.frame_seq_length
                                 )
+                                self._kv_cache_to_cpu()
                         else: # enable grad
+                            self._kv_cache_to_gpu()
                             _, denoised_pred = self.generator(
                                 noisy_image_or_video=noisy_input,
                                 conditional_dict=conditional_dict,
@@ -187,6 +226,7 @@ class SelfForcingTrainingPipeline:
                                 crossattn_cache=self.crossattn_cache,
                                 current_start=current_start_frame * self.frame_seq_length
                             )
+                            self._kv_cache_to_cpu()
                         break
                     
             # Step 3.2: record the model's output
@@ -202,6 +242,7 @@ class SelfForcingTrainingPipeline:
                     [batch_size * current_num_frames], device=noise.device, dtype=torch.long)
             ).unflatten(0, denoised_pred.shape[:2])
             with torch.no_grad():
+                self._kv_cache_to_gpu()
                 self.generator(
                     noisy_image_or_video=denoised_pred,
                     conditional_dict=conditional_dict,
@@ -210,6 +251,7 @@ class SelfForcingTrainingPipeline:
                     crossattn_cache=self.crossattn_cache,
                     current_start=current_start_frame * self.frame_seq_length
                 )
+                self._kv_cache_to_cpu()
 
             # Step 3.4: update the start and end frame indices
             current_start_frame += current_num_frames
@@ -238,21 +280,44 @@ class SelfForcingTrainingPipeline:
 
         return output, denoised_timestep_from, denoised_timestep_to
 
+    def _free_caches(self):
+        """释放 KV cache 和 cross-attention cache，回收 GPU 显存。"""
+        if self.kv_cache1 is not None:
+            for cache in self.kv_cache1:
+                del cache["k"], cache["v"]
+            del self.kv_cache1
+            self.kv_cache1 = None
+        if hasattr(self, 'crossattn_cache') and self.crossattn_cache is not None:
+            for cache in self.crossattn_cache:
+                del cache["k"], cache["v"]
+            del self.crossattn_cache
+            self.crossattn_cache = None
+        torch.cuda.empty_cache()
+
     def _initialize_kv_cache(self, batch_size, dtype, device):
         """
         Initialize a Per-GPU KV cache for the Wan model.
+        如果 offload_kv_cache=True，KV cache 分配在 CPU pinned memory 上，
+        generator forward 前复制到 GPU，forward 后复制回 CPU。
         """
+        cache_device = "cpu" if self.offload_kv_cache else device
         kv_cache1 = []
 
         for _ in range(self.num_transformer_blocks):
+            k_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=cache_device)
+            v_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=cache_device)
+            if self.offload_kv_cache:
+                k_tensor = k_tensor.pin_memory()
+                v_tensor = v_tensor.pin_memory()
             kv_cache1.append({
-                "k": torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device),
+                "k": k_tensor,
+                "v": v_tensor,
                 "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
                 "local_end_index": torch.tensor([0], dtype=torch.long, device=device)
             })
 
         self.kv_cache1 = kv_cache1  # always store the clean cache
+        self._gpu_device = device  # 记录 GPU device 用于 offload 时的搬运
 
     def _initialize_crossattn_cache(self, batch_size, dtype, device):
         """
