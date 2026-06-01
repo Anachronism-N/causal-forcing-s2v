@@ -28,17 +28,42 @@ def activation_offload_context():
     """将 autograd 保存的中间张量 offload 到 CPU，backward 时再搬回 GPU。
 
     适用于显存紧张但 CPU RAM 充足的场景（如 3×14B DMD 训练）。
-    只 offload 大张量（>1024 元素）以避免小张量频繁搬运的开销。
+    只 offload 大张量（>100K 元素, ~200KB+）以避免小张量频繁搬运的开销。
+    KV cache 张量（4D, shape[1] > 10000）跳过 offload，保持在 GPU 上。
+
+    backward() 应在此 context 内部调用，这样 gradient checkpointing 重算时
+    产生的中间张量也会被 offload 到 CPU，大幅降低 backward 显存峰值。
+
+    注意：FSDP CPU offload 下部分 tensor 可能处于特殊状态（已 reshard / 被释放），
+    此时 .to("cpu") 会报 CUDA error: invalid argument。对这类 tensor 跳过 offload。
     """
+    _offload_count = [0]
+    _skip_count = [0]
+
     def pack_hook(tensor):
-        if tensor.numel() > 1024 and tensor.is_cuda:
-            return (tensor.device, tensor.to("cpu", non_blocking=True))
+        # Skip KV cache tensors: 4D shape [B, cache_size, heads, head_dim]
+        # These are large (26.8 GB total) and must stay on GPU to avoid OOM during unpack
+        if tensor.ndim == 4 and tensor.shape[1] > 10000:
+            _skip_count[0] += 1
+            return (None, tensor)
+        # Offload tensors with >1M elements to CPU
+        # 无 gradient checkpointing 时, forward 的所有 save_for_backward 都会被拦截
+        # 不需要过度激进的阈值, >1M 足够且传输开销最小
+        if tensor.numel() > 1000000 and tensor.is_cuda:
+            try:
+                _offload_count[0] += 1
+                return (tensor.device, tensor.to("cpu", non_blocking=True))
+            except RuntimeError:
+                # FSDP managed tensor 可能在 reshard 状态，无法安全搬运，跳过
+                return (None, tensor)
         return (None, tensor)
 
     def unpack_hook(packed):
         device, tensor = packed
         if device is not None:
-            return tensor.to(device, non_blocking=True)
+            # 使用同步传输避免 GPU 上累积 async transfer buffers
+            # (non_blocking=True 会在 GPU 上保留临时缓冲区直到传输完成)
+            return tensor.to(device, non_blocking=False)
         return tensor
 
     with torch.autograd.graph.saved_tensors_hooks(pack_hook, unpack_hook):
@@ -94,12 +119,84 @@ class Trainer:
         # Save pretrained model state_dicts to CPU
         self.fake_score_state_dict_cpu = self.model.fake_score.state_dict()
 
+        # Load generator checkpoint BEFORE FSDP wrapping (only on rank 0).
+        # FSDP sync_module_states=True will broadcast rank 0's weights to all ranks,
+        # avoiding 32 ranks reading a 65 GB file from CephFS simultaneously.
+        if getattr(config, "generator_ckpt", False):
+            rank = dist.get_rank() if dist.is_initialized() else 0
+            if rank == 0:
+                print(f"[Rank 0] Loading pretrained generator from {config.generator_ckpt}")
+                state_dict = torch.load(config.generator_ckpt, map_location="cpu")
+                if "generator" in state_dict:
+                    state_dict = state_dict["generator"]
+                    fixed = {}
+                    for k, v in state_dict.items():
+                        if k.startswith("model._fsdp_wrapped_module."):
+                            k = k.replace("model._fsdp_wrapped_module.", "model.", 1)
+                        fixed[k] = v
+                    state_dict = fixed
+                elif "model" in state_dict:
+                    state_dict = state_dict["model"]
+                elif "generator_ema" in state_dict:
+                    gen_sd = state_dict["generator_ema"]
+                    fixed = {}
+                    for k, v in gen_sd.items():
+                        if k.startswith("model._fsdp_wrapped_module."):
+                            k = k.replace("model._fsdp_wrapped_module.", "model.", 1)
+                        fixed[k] = v
+                    state_dict = fixed
+                self.model.generator.load_state_dict(state_dict, strict=True)
+                del state_dict
+                print(f"[Rank 0] Generator checkpoint loaded successfully")
+            if dist.is_initialized():
+                dist.barrier()
+
+        # Materialize all model params into RAM to eliminate CephFS mmap page faults
+        # during FSDP wrap. On rank 0, clone params (real data). On other ranks,
+        # replace with zeros (FSDP sync_module_states will broadcast rank 0's values).
+        # This prevents the NCCL timeout caused by slow mmap faults on CephFS.
+        #
+        # Optimization: fake_score uses same pretrained model as real_score,
+        # so on rank 0 we copy real_score's already-cloned params instead of
+        # re-reading from CephFS (which can hang on page faults for hours).
+        rank = dist.get_rank() if dist.is_initialized() else 0
+        models_to_materialize = [
+            ("generator", self.model.generator),
+            ("real_score", self.model.real_score),
+            ("fake_score", self.model.fake_score),
+            ("text_encoder", self.model.text_encoder),
+        ]
+        for model_name, module in models_to_materialize:
+            materialize_start = time.time()
+            param_count = sum(1 for _ in module.parameters())
+            if rank == 0:
+                # Optimization: fake_score is same architecture/weights as real_score.
+                # Copy from already-materialized real_score to avoid CephFS re-read.
+                if model_name == "fake_score" and hasattr(self.model, 'real_score'):
+                    debug_log(f"[MATERIALIZE] Rank 0: copying {model_name} from real_score (skip CephFS)...")
+                    for p_fake, p_real in zip(module.parameters(), self.model.real_score.parameters()):
+                        p_fake.data = p_real.data.clone()
+                else:
+                    debug_log(f"[MATERIALIZE] Rank 0: cloning {model_name} ({param_count} params) into RAM...")
+                    for param in module.parameters():
+                        param.data = param.data.clone()
+            else:
+                debug_log(f"[MATERIALIZE] Rank {rank}: zeroing {model_name} ({param_count} params)...")
+                for param in module.parameters():
+                    param.data = torch.zeros_like(param.data)
+            materialize_elapsed = time.time() - materialize_start
+            debug_log(f"[MATERIALIZE] {model_name} done in {materialize_elapsed:.1f}s")
+        if dist.is_initialized():
+            dist.barrier()
+            debug_log("[MATERIALIZE] All ranks synchronized after materialization")
+
         self.model.generator = fsdp_wrap(
             self.model.generator,
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.generator_fsdp_wrap_strategy,
-            cpu_offload=getattr(config, "generator_cpu_offload", False)
+            cpu_offload=getattr(config, "generator_cpu_offload", False),
+            sync_module_states=True
         )
 
         self.model.real_score = fsdp_wrap(
@@ -107,7 +204,8 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.real_score_fsdp_wrap_strategy,
-            cpu_offload=getattr(config, "real_score_cpu_offload", False)
+            cpu_offload=getattr(config, "real_score_cpu_offload", False),
+            sync_module_states=True
         )
 
         self.model.fake_score = fsdp_wrap(
@@ -115,7 +213,8 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.fake_score_fsdp_wrap_strategy,
-            cpu_offload=getattr(config, "fake_score_cpu_offload", False)
+            cpu_offload=getattr(config, "fake_score_cpu_offload", False),
+            sync_module_states=True
         )
 
         self.model.text_encoder = fsdp_wrap(
@@ -123,7 +222,8 @@ class Trainer:
             sharding_strategy=config.sharding_strategy,
             mixed_precision=config.mixed_precision,
             wrap_strategy=config.text_encoder_fsdp_wrap_strategy,
-            cpu_offload=getattr(config, "text_encoder_cpu_offload", False)
+            cpu_offload=getattr(config, "text_encoder_cpu_offload", False),
+            sync_module_states=True
         )
 
         # I2V: CLIP 编码器设备管理
@@ -217,31 +317,7 @@ class Trainer:
             self.generator_ema = EMA_FSDP(self.model.generator, decay=ema_weight)
 
         ##############################################################################################################
-        # 7. (If resuming) Load the model and optimizer, lr_scheduler, ema's statedicts
-        if getattr(config, "generator_ckpt", False):
-            print(f"Loading pretrained generator from {config.generator_ckpt}")
-            state_dict = torch.load(config.generator_ckpt, map_location="cpu")
-            if "generator" in state_dict:
-                state_dict = state_dict["generator"]
-                fixed = {}
-                for k, v in state_dict.items():
-                    if k.startswith("model._fsdp_wrapped_module."):
-                        k = k.replace("model._fsdp_wrapped_module.", "model.", 1)
-                    fixed[k] = v
-                state_dict = fixed
-            elif "model" in state_dict:
-                state_dict = state_dict["model"]
-            elif "generator_ema" in state_dict:
-                gen_sd = state_dict["generator_ema"]
-                fixed = {}
-                for k, v in gen_sd.items():
-                    if k.startswith("model._fsdp_wrapped_module."):
-                        k = k.replace("model._fsdp_wrapped_module.", "model.", 1)
-                    fixed[k] = v
-                state_dict = fixed
-            self.model.generator.load_state_dict(
-                state_dict, strict=True
-            )
+        # 7. Generator checkpoint already loaded before FSDP wrapping (see above)
 
         ##############################################################################################################
 
@@ -378,19 +454,47 @@ class Trainer:
 
         # Step 3: Store gradients for the generator (if training the generator)
         if train_generator:
-            # 使用 activation offload：将 autograd 保存的中间张量 offload 到 CPU
-            # 以大幅降低 GPU 显存峰值（forward 保存的 activations 是主要显存消耗）
-            ctx = activation_offload_context() if self.activation_offload else nullcontext()
-            with ctx:
-                generator_loss, generator_log_dict = self.model.generator_loss(
-                    image_or_video_shape=image_or_video_shape,
-                    conditional_dict=conditional_dict,
-                    unconditional_dict=unconditional_dict,
-                    clean_latent=clean_latent,
-                    initial_latent=image_latent if self.config.i2v else None
-                )
+            # activation offload 现在通过 checkpoint 的 context_fn 参数实现
+            # 不再使用外层 activation_offload_context (避免嵌套 hooks 导致 CheckpointError)
+            # context_fn 为 forward 和 recompute 各提供独立的 activation_offload_context
+            import time as _time
+            _t0 = _time.time()
 
-                generator_loss.backward()
+            if self.is_main_process:
+                _alloc = torch.cuda.memory_allocated() / 1e9
+                _res = torch.cuda.memory_reserved() / 1e9
+                print(f"[MEM DEBUG] Before generator_loss forward: allocated={_alloc:.2f} GB, reserved={_res:.2f} GB, offload_enabled={self.activation_offload}", flush=True)
+
+            generator_loss, generator_log_dict = self.model.generator_loss(
+                image_or_video_shape=image_or_video_shape,
+                conditional_dict=conditional_dict,
+                unconditional_dict=unconditional_dict,
+                clean_latent=clean_latent,
+                initial_latent=image_latent if self.config.i2v else None
+            )
+
+            _t1 = _time.time()
+            if self.is_main_process:
+                _alloc = torch.cuda.memory_allocated() / 1e9
+                _res = torch.cuda.memory_reserved() / 1e9
+                _peak = torch.cuda.max_memory_allocated() / 1e9
+                print(f"[MEM DEBUG] After forward, before backward: allocated={_alloc:.2f} GB, reserved={_res:.2f} GB, peak={_peak:.2f} GB, time={_t1-_t0:.1f}s", flush=True)
+
+            # 释放 PyTorch reserved-but-unallocated 显存
+            torch.cuda.empty_cache()
+
+            if self.is_main_process:
+                _alloc2 = torch.cuda.memory_allocated() / 1e9
+                _res2 = torch.cuda.memory_reserved() / 1e9
+                print(f"[MEM DEBUG] After empty_cache, before backward: allocated={_alloc2:.2f} GB, reserved={_res2:.2f} GB", flush=True)
+
+            generator_loss.backward()
+
+            _t2 = _time.time()
+            if self.is_main_process:
+                _mem2 = torch.cuda.max_memory_allocated() / 1e9
+                print(f"[TIMING] generator_loss backward: {_t2-_t1:.1f}s, peak_mem: {_mem2:.2f} GB", flush=True)
+                print(f"[TIMING] generator step total (fwd+bwd): {_t2-_t0:.1f}s", flush=True)
 
             # After backward completes, clean up entropy reg state
             # (must stay enabled through backward for gradient checkpointing consistency)
@@ -428,9 +532,14 @@ class Trainer:
 
     def train(self):
         start_step = self.step
-       
+        import gc
+
         while True:
             TRAIN_GENERATOR = self.step % self.config.dfake_gen_update_ratio == 0
+
+            # 每步开始前清理 CPU RAM (释放上一步 offload 到 CPU 的张量残留)
+            gc.collect()
+            torch.cuda.empty_cache()
 
             # Train the generator
             if TRAIN_GENERATOR:

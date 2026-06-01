@@ -5,6 +5,56 @@ import torch
 import torch.distributed as dist
 
 
+class LazyKVCacheList:
+    """A list wrapper that moves KV cache layers to GPU one-at-a-time.
+    
+    When the model accesses kv_cache[block_index], this wrapper:
+    1. Moves the previous layer back to CPU (if any was on GPU)
+    2. Moves the requested layer to GPU
+    3. Returns the GPU-resident cache dict
+    
+    This keeps GPU memory usage at ~640 MiB (1 layer) instead of ~25 GiB (40 layers).
+    Training quality is NOT affected — the same data flows through the same computation.
+    """
+    def __init__(self, cache_list, gpu_device):
+        self._cache_list = cache_list
+        self._gpu_device = gpu_device
+        self._current_gpu_index = None
+
+    def __getitem__(self, index):
+        # Move previous layer back to CPU
+        if self._current_gpu_index is not None and self._current_gpu_index != index:
+            prev = self._cache_list[self._current_gpu_index]
+            if prev["k"].is_cuda:
+                prev["k"] = prev["k"].to("cpu", non_blocking=True).pin_memory()
+                prev["v"] = prev["v"].to("cpu", non_blocking=True).pin_memory()
+        # Move requested layer to GPU
+        cache = self._cache_list[index]
+        if not cache["k"].is_cuda:
+            cache["k"] = cache["k"].to(self._gpu_device, non_blocking=True)
+            cache["v"] = cache["v"].to(self._gpu_device, non_blocking=True)
+        self._current_gpu_index = index
+        return cache
+
+    def __len__(self):
+        return len(self._cache_list)
+
+    def __iter__(self):
+        return iter(self._cache_list)
+
+    def finalize(self):
+        """Move any GPU-resident layer back to CPU and return the raw list."""
+        if self._current_gpu_index is not None:
+            cache = self._cache_list[self._current_gpu_index]
+            if cache["k"].is_cuda:
+                cache["k"] = cache["k"].to("cpu", non_blocking=True).pin_memory()
+                cache["v"] = cache["v"].to("cpu", non_blocking=True).pin_memory()
+        self._current_gpu_index = None
+        torch.cuda.empty_cache()
+        return self._cache_list
+
+
+
 class SelfForcingTrainingPipeline:
     def __init__(self,
                  denoising_step_list: List[int],
@@ -51,21 +101,25 @@ class SelfForcingTrainingPipeline:
         self.grad_blocks = grad_blocks
 
     def _kv_cache_to_gpu(self):
-        """将 KV cache 从 CPU pinned memory 搬运到 GPU。"""
+        """Per-layer lazy KV cache offload: wrap self.kv_cache1 so each layer
+        is moved to GPU only when accessed during the forward pass, keeping at
+        most 1 layer on GPU at a time (~640 MiB instead of ~25 GiB)."""
         if not self.offload_kv_cache:
             return
-        for cache in self.kv_cache1:
-            cache["k"] = cache["k"].to(self._gpu_device, non_blocking=True)
-            cache["v"] = cache["v"].to(self._gpu_device, non_blocking=True)
+        self.kv_cache1 = LazyKVCacheList(self.kv_cache1, self._gpu_device)
 
     def _kv_cache_to_cpu(self):
-        """将 KV cache 从 GPU 搬运回 CPU pinned memory，释放 GPU 显存。"""
+        """Move any remaining GPU-resident KV cache layer back to CPU."""
         if not self.offload_kv_cache:
             return
-        for cache in self.kv_cache1:
-            cache["k"] = cache["k"].to("cpu", non_blocking=True).pin_memory()
-            cache["v"] = cache["v"].to("cpu", non_blocking=True).pin_memory()
-        torch.cuda.empty_cache()
+        if isinstance(self.kv_cache1, LazyKVCacheList):
+            self.kv_cache1 = self.kv_cache1.finalize()
+        else:
+            for cache in self.kv_cache1:
+                if cache["k"].is_cuda:
+                    cache["k"] = cache["k"].to("cpu", non_blocking=True).pin_memory()
+                    cache["v"] = cache["v"].to("cpu", non_blocking=True).pin_memory()
+            torch.cuda.empty_cache()
 
     def generate_and_sync_list(self, num_blocks, num_denoising_steps, device):
         rank = dist.get_rank() if dist.is_initialized() else 0
@@ -304,11 +358,17 @@ class SelfForcingTrainingPipeline:
         kv_cache1 = []
 
         for _ in range(self.num_transformer_blocks):
-            k_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=cache_device)
-            v_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=cache_device)
             if self.offload_kv_cache:
-                k_tensor = k_tensor.pin_memory()
-                v_tensor = v_tensor.pin_memory()
+                try:
+                    k_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device="cpu", pin_memory=True)
+                    v_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device="cpu", pin_memory=True)
+                except RuntimeError:
+                    # pin_memory may fail under FSDP CPU offload; fall back to regular CPU tensors
+                    k_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device="cpu")
+                    v_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device="cpu")
+            else:
+                k_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device)
+                v_tensor = torch.zeros([batch_size, self.kv_cache_size, self.num_heads, self.head_dim], dtype=dtype, device=device)
             kv_cache1.append({
                 "k": k_tensor,
                 "v": v_tensor,

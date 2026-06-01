@@ -25,7 +25,7 @@ set -uo pipefail  # 不用 -e，我们需要在训练失败时执行清理
 PROJECT_DIR="/apdcephfs_gy2/share_303214315/cedricnie/develop/causal-forcing-it2v"
 CONFIG="${1:-configs/stage3_dmd_14b_multinode_32gpu.yaml}"
 LOGDIR="${2:-/apdcephfs_gy2/share_303214315/cedricnie/develop/causal-forcing-it2v/outputs/stage3_dmd_14b_skip_stage2_multinode}"
-NNODES="${3:-4}"
+NNODES="${3:-3}"
 MASTER_PORT="${4:-29521}"
 NPROC_PER_NODE=8
 CONDA_ACTIVATE="/apdcephfs_gy2/share_303214315/cedricnie/activate_conda_gy2.sh"
@@ -37,20 +37,18 @@ CONDA_ENV="longlive"
 ACTIVATE_CMD='true'  # 节点默认 python 已是 torch-base
 
 # ====================== 节点 IP 列表 ======================
-# 4个节点用于训练 (32 GPUs)
+# 3个节点用于训练 (24 GPUs) — 排除不稳定的 .87 (nvidia-peermem 反复崩溃)
 NODES=(
-    "28.216.18.217"
     "28.216.19.30"
+    "28.216.18.217"
     "28.216.19.154"
-    "28.216.19.87"
 )
 
-# 所有8个节点（包括不参与训练的，也要管理 testtouch）
+# 所有节点（包括不参与训练的，也要管理 testtouch）
 ALL_NODES=(
-    "28.216.18.217"
     "28.216.19.30"
+    "28.216.18.217"
     "28.216.19.154"
-    "28.216.19.87"
 )
 # 如果有更多节点需要管理 testtouch，在这里添加
 
@@ -144,8 +142,8 @@ cleanup() {
     wait
     sleep 5
 
-    # 重新启动 testtouch 占卡
-    start_all_testtouch
+    # 重新启动 testtouch 占卡 (disabled during debug)
+    # start_all_testtouch
 
     if [ $exit_code -eq 0 ]; then
         log_info "=== Training completed successfully! Testtouch re-enabled. ==="
@@ -200,7 +198,8 @@ TRAIN_CMD="
     export LOGDIR=$LOGDIR
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export PYTHONUNBUFFERED=1
-    export PYTORCH_ALLOC_CONF=expandable_segments:True
+    export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,garbage_collection_threshold:0.6,max_split_size_mb:128
+    export WAN_MODELS_DIR=/apdcephfs_tj5/share_302528826/cedeicnie/wan_models
 
     # NCCL 多机通信优化
     export NCCL_DEBUG=WARN
@@ -210,7 +209,7 @@ TRAIN_CMD="
     export NCCL_CROSS_NIC=1
     export NCCL_SOCKET_IFNAME=bond1
     export NCCL_P2P_DISABLE=0
-    export NCCL_TIMEOUT=1800
+    export NCCL_TIMEOUT=86400
 
     torchrun \\
         --nnodes=$NNODES \\
@@ -248,6 +247,7 @@ export LOGDIR=$LOGDIR
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 export PYTHONUNBUFFERED=1
 export PYTORCH_ALLOC_CONF=expandable_segments:True
+export WAN_MODELS_DIR=/apdcephfs_tj5/share_302528826/cedeicnie/wan_models
 
 # NCCL 多机通信优化
 export NCCL_DEBUG=WARN
@@ -257,7 +257,7 @@ export NCCL_NET_GDR_LEVEL=2
 export NCCL_CROSS_NIC=1
 export NCCL_SOCKET_IFNAME=bond1
 export NCCL_P2P_DISABLE=0
-export NCCL_TIMEOUT=1800
+export NCCL_TIMEOUT=86400
 
 torchrun \
     --nnodes=$NNODES \

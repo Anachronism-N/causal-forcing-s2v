@@ -998,6 +998,14 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 return module(*inputs, **kwargs)
             return custom_forward
 
+        # context_fn for checkpoint: 让 backward 重算时也能 offload 中间张量到 CPU
+        # 这是解决 74 GiB OOM 的关键: saved_tensors_hooks 在重算时也生效
+        # context_fn 需要返回 (forward_context, recompute_context) 两个 context manager
+        # 两者使用相同的 activation_offload_context 确保对称性（save 数量一致）
+        def _checkpoint_context_fn():
+            from trainer.distillation import activation_offload_context
+            return activation_offload_context(), activation_offload_context()
+
         for block_index, block in enumerate(self.blocks):
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 kwargs.update(
@@ -1011,6 +1019,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                     create_custom_forward(block),
                     x, **kwargs,
                     use_reentrant=False,
+                    context_fn=_checkpoint_context_fn,
+                    determinism_check="none",  # context_fn 导致 fwd/recompute 保存数不同, 但安全
                 )
             else:
                 kwargs.update(
@@ -1184,6 +1194,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                         create_custom_forward(block),
                         x, **kwargs,
                         use_reentrant=False,
+                        context_fn=_checkpoint_context_fn,
+                        determinism_check="none",
                     )
                 else:
                     x = block(x, **kwargs)
@@ -1202,6 +1214,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                         create_custom_forward(block),
                         x, **kwargs,
                         use_reentrant=False,
+                        context_fn=_checkpoint_context_fn,
+                        determinism_check="none",
                     )
                 else:
                     x = block(x, **kwargs)

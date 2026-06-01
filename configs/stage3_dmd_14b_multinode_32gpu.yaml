@@ -14,7 +14,7 @@
 #   - gradient_checkpointing 减少 activation 显存
 
 # ---- Generator: 14B causal, loaded from Stage1 checkpoint ----
-generator_ckpt: /apdcephfs_gy2/share_303214315/cedricnie/develop/stage1_1900.pt
+generator_ckpt: /apdcephfs_tj5/share_302528826/cedeicnie/stage1_1900.pt
 generator_grad:
   model: true
 
@@ -33,7 +33,9 @@ text_encoder_fsdp_wrap_strategy: size
 # real_score: CPU offload (冻结，仅短暂使用)
 # fake_score: CPU offload (可训练，FSDP 自动搬运)
 # text_encoder / clip_encoder / vae: CPU offload
-generator_cpu_offload: false
+# generator: 也启用 CPU offload, 参数在 forward/backward 外保存在 CPU
+#   释放 ~6 GB GPU 显存 (sharded params + optimizer 部分)
+generator_cpu_offload: true
 generator_activation_offload: true
 kv_cache_offload: false
 real_score_cpu_offload: true
@@ -97,14 +99,14 @@ image_or_video_shape:
 
 # ---- Trainer ----
 trainer: score_distillation
+# gradient_checkpointing=true + context_fn 让 backward 重算时也 offload 中间张量
+# 方案 F: checkpoint(..., context_fn=activation_offload_context)
 gradient_checkpointing: true
 
 # ---- 梯度 block 数控制 ----
-# grad_blocks: 最后几个 block 启用梯度
-#   -1 = 所有 block 带梯度
-#    1 = 只有最后 1 个 block（4帧）带梯度（节省显存）
-#    2 = 最后 2 个 block（8帧）带梯度（折中）
-grad_blocks: 1
+# grad_blocks=-1: 所有帧 block 带梯度（完整训练质量）
+# 通过 context_fn 解决 backward OOM（而非减少 grad_blocks）
+grad_blocks: -1
 
 # ---- Frame structure: 1+4*5 ----
 num_frame_per_block: 4

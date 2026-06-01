@@ -21,7 +21,7 @@ def fsdp_state_dict(model):
     return checkpoint
 
 
-def fsdp_wrap(module, sharding_strategy="full", mixed_precision=False, wrap_strategy="size", min_num_params=int(5e7), transformer_module=None, cpu_offload=False):
+def fsdp_wrap(module, sharding_strategy="full", mixed_precision=False, wrap_strategy="size", min_num_params=int(5e7), transformer_module=None, cpu_offload=False, sync_module_states=False):
     if mixed_precision:
         mixed_precision_policy = MixedPrecision(
             param_dtype=torch.bfloat16,
@@ -54,6 +54,8 @@ def fsdp_wrap(module, sharding_strategy="full", mixed_precision=False, wrap_stra
         "no_shard": ShardingStrategy.NO_SHARD,
     }[sharding_strategy]
 
+    from torch.distributed.fsdp import BackwardPrefetch
+
     module = FSDP(
         module,
         auto_wrap_policy=auto_wrap_policy,
@@ -63,7 +65,9 @@ def fsdp_wrap(module, sharding_strategy="full", mixed_precision=False, wrap_stra
         limit_all_gathers=True,
         use_orig_params=True,
         cpu_offload=CPUOffload(offload_params=cpu_offload),
-        sync_module_states=False  # Load ckpt on rank 0 and sync to other ranks
+        sync_module_states=sync_module_states,  # Broadcast rank 0 params to all ranks when True
+        forward_prefetch=False,  # 禁止 forward 预取下一层参数
+        backward_prefetch=BackwardPrefetch.BACKWARD_POST,  # 延迟 backward 预取到当前层完成后, 减少同时在 GPU 的参数量
     )
     return module
 
@@ -170,8 +174,11 @@ def launch_distributed_job(backend: str = "nccl"):
         f"[{time.strftime('%F %T')}] [distributed pid={os.getpid()} rank={rank} local_rank={local_rank}] start init_process_group backend={backend} world_size={world_size} init_method={init_method}",
         flush=True,
     )
+    # 使用 NCCL_TIMEOUT 环境变量设定超时（秒），默认 86400s = 24h
+    # 3×14B DMD + activation offload (>100K) 单步需要 6-10 小时
+    nccl_timeout_seconds = int(os.environ.get("NCCL_TIMEOUT", "86400"))
     dist.init_process_group(rank=rank, world_size=world_size, backend=backend,
-                            init_method=init_method, timeout=timedelta(minutes=30))
+                            init_method=init_method, timeout=timedelta(seconds=nccl_timeout_seconds))
     print(
         f"[{time.strftime('%F %T')}] [distributed pid={os.getpid()} rank={rank} local_rank={local_rank}] init_process_group done in {time.time() - start_time:.2f}s",
         flush=True,
